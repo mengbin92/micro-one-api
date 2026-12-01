@@ -24,6 +24,7 @@ services:
   identity:
     - 143_create_identity_mfa
     - 149_create_identity_passkey
+    - 153_add_passkey_authenticator_flags
     # users / tokens / user_oauth_identities
     - 000_create_core_tables          # users, tokens (subset owned by identity)
     - 007_create_system_options       # also admin-owned; running on identity schema is harmless

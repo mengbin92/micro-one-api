@@ -142,6 +142,7 @@ func TestSQLiteDialect_FreshInstall(t *testing.T) {
 	require.Contains(t, tables, "iam_policy_state", "110 IAM policy singleton must have applied")
 	require.Contains(t, tables, "identity_mfa", "143 MFA state must have applied")
 	require.Contains(t, tables, "identity_passkey", "149 passkey credentials must have applied")
+	require.True(t, sqliteColumnExists(t, db, "identity_passkey", "authenticator_flags"))
 	require.True(t, sqliteColumnExists(t, db, "billing_ledgers", "actual_service_tier"), "144 billing tier evidence must have applied")
 	require.True(t, sqliteColumnExists(t, db, "billing_pricing_snapshots", "service_tier_policy"), "144 immutable tier policy must have applied")
 	require.True(t, sqliteColumnExists(t, db, "logs", "actual_service_tier"), "145 log tier evidence must have applied")
@@ -178,7 +179,7 @@ func TestSQLiteDialect_IncrementalUpgrade(t *testing.T) {
 		}
 	}
 	sort.Strings(files)
-	require.Len(t, files, 92, "sqlite tree has a known migration count; bump this test when adding mirrors")
+	require.Len(t, files, 93, "sqlite tree has a known migration count; bump this test when adding mirrors")
 
 	// Keep seeded legacy prices before 084 regardless of later appended migrations.
 	cut := sort.SearchStrings(files, "084_add_model_pricing_cache_read.sql")
@@ -206,6 +207,8 @@ func TestSQLiteDialect_IncrementalUpgrade(t *testing.T) {
 	for _, v := range applied2 {
 		require.Contains(t, files[cut:], v+".sql", "upgrade must apply the tail files")
 	}
+
+	require.True(t, sqliteColumnExists(t, db, "identity_passkey", "authenticator_flags"))
 
 	// The upgraded schema matches what a fresh install produces (same table
 	// set).

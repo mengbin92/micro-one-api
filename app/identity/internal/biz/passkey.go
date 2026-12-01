@@ -20,14 +20,15 @@ import (
 // PasskeyCredential is one registered WebAuthn credential. PublicKey is the
 // attested COSE key; the private key never leaves the authenticator.
 type PasskeyCredential struct {
-	ID          []byte
-	PublicKey   []byte
-	SignCount   uint32
-	Attestation string
-	Transport   []string
-	Name        string
-	CreatedAt   int64
-	LastUsedAt  int64
+	ID                 []byte
+	PublicKey          []byte
+	SignCount          uint32
+	AuthenticatorFlags uint8
+	Attestation        string
+	Transport          []string
+	Name               string
+	CreatedAt          int64
+	LastUsedAt         int64
 }
 
 // PasskeyRepo persists credentials inside the IAM write transaction so
@@ -80,7 +81,11 @@ func (u PasskeyUser) WebAuthnCredentials() []webauthn.Credential {
 		for _, t := range c.Transport {
 			transports = append(transports, protocol.AuthenticatorTransport(t))
 		}
-		creds = append(creds, webauthn.Credential{ID: c.ID, PublicKey: c.PublicKey, AttestationType: c.Attestation, Transport: transports, Authenticator: webauthn.Authenticator{SignCount: c.SignCount}})
+		creds = append(creds, webauthn.Credential{
+			ID: c.ID, PublicKey: c.PublicKey, AttestationType: c.Attestation, Transport: transports,
+			Authenticator: webauthn.Authenticator{SignCount: c.SignCount},
+			Flags:         webauthn.NewCredentialFlags(protocol.AuthenticatorFlags(c.AuthenticatorFlags)),
+		})
 	}
 	return creds
 }
@@ -263,6 +268,7 @@ func (uc *IdentityUsecase) CompletePasskeyLogin(ctx context.Context, ceremony, r
 			if subtle.ConstantTimeCompare(creds[i].ID, cred.ID) == 1 {
 				creds[i].LastUsedAt = uc.now().UnixMilli()
 				creds[i].SignCount = cred.Authenticator.SignCount
+				creds[i].AuthenticatorFlags = uint8(cred.Flags.ProtocolValue())
 				if err = uc.passkeys.Save(ctx, tx, user.ID, creds[i]); err != nil {
 					return err
 				}
@@ -386,12 +392,21 @@ func (uc *IdentityUsecase) CompletePasskeyEnrollment(ctx context.Context, raw, c
 		if strings.TrimSpace(name) == "" {
 			name = nameParam
 		}
-		record := PasskeyCredential{ID: cred.ID, PublicKey: cred.PublicKey, Attestation: cred.AttestationType, SignCount: cred.Authenticator.SignCount, CreatedAt: uc.now().UnixMilli(), Name: strings.TrimSpace(name)}
-		for _, t := range cred.Transport {
-			record.Transport = append(record.Transport, string(t))
-		}
+		record := newPasskeyCredential(cred, name, uc.now())
 		return uc.passkeys.Save(ctx, tx, a.UserID, record)
 	})
+}
+
+func newPasskeyCredential(cred *webauthn.Credential, name string, now time.Time) PasskeyCredential {
+	record := PasskeyCredential{
+		ID: cred.ID, PublicKey: cred.PublicKey, Attestation: cred.AttestationType,
+		SignCount: cred.Authenticator.SignCount, AuthenticatorFlags: uint8(cred.Flags.ProtocolValue()),
+		CreatedAt: now.UnixMilli(), Name: strings.TrimSpace(name),
+	}
+	for _, t := range cred.Transport {
+		record.Transport = append(record.Transport, string(t))
+	}
+	return record
 }
 
 func (uc *IdentityUsecase) ListPasskeys(ctx context.Context, raw string) ([]PasskeyCredential, bool, error) {

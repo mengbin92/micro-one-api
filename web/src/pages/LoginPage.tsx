@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Fingerprint, Network, ShieldCheck } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -41,6 +42,7 @@ export function LoginPage() {
   const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [passkeyLogin, setPasskeyLogin] = useState(false);
+  const verifyingPasskey = mode === 'login' && passkeyLogin && !mfaChallenge;
   const [error, setError] = useState('');
   const hashHandoff = location.hash === '#oauth=1';
   const [oauthFailed, setOauthFailed] = useState(false);
@@ -184,7 +186,7 @@ export function LoginPage() {
       setError(t("请输入用户名"));
       return;
     }
-    if (mode === 'login' && passkeyLogin && !mfaChallenge) {
+    if (verifyingPasskey) {
       submitLock.current = true;
       setLoading(true);
       try {
@@ -194,7 +196,9 @@ export function LoginPage() {
         navigate('/dashboard');
       } catch (err: unknown) {
         if (!isCurrent()) return;
-        const message = getAuthErrorMessage(err, t("网络错误"));
+        const message = isAxiosError<{ reason?: string }>(err) && err.response?.data?.reason === 'MFA_INVALID'
+          ? t('通行密钥验证失败，请重新登录。')
+          : getAuthErrorMessage(err, t("网络错误"));
         setError(message);
         toast.error(message);
       } finally {
@@ -455,13 +459,13 @@ export function LoginPage() {
                     <Fingerprint className="mr-2 size-4" />{t('使用通行密钥登录')}
                   </Button>
                 )}
-                {mode === 'login' && passkeyLogin && !mfaChallenge && (
+                {verifyingPasskey && (
                   <Button type="button" variant="outline" className="w-full" disabled={loading || oauthHandoff} onClick={() => { flowGeneration.current++; setError(''); setPasskeyLogin(false); }}>
                     {t('使用密码登录')}
                   </Button>
                 )}
                 <Button type="submit" className="w-full" disabled={loading || oauthHandoff || (mode === 'register' && registrationBlocked)}>
-                  {loading ? (mode === 'login' ? (passkeyLogin ? t('验证通行密钥…') : t("登录中…")) : t("创建中…")) : mode === 'login' ? (passkeyLogin ? t('继续') : t("登录")) : t("注册账号")}
+                  {loading ? (mode === 'login' ? (verifyingPasskey ? t('验证通行密钥…') : t("登录中…")) : t("创建中…")) : mode === 'login' ? (verifyingPasskey ? t('继续') : t("登录")) : t("注册账号")}
                 </Button>
                 {mode === 'login' && !mfaChallenge && (
                   <>
