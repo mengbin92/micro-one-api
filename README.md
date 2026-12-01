@@ -8,7 +8,7 @@
 
 本项目面向需要统一管理多个上游模型供应商、钱包余额、访问令牌、账务和运营后台的场景。它不是上游服务的替代品，也不提供任何第三方模型账号、订阅或 API Key。
 
-> 📣 **最新发布**：[v0.49.2 发布公告](./docs/releases/release-v0.49.2.md)（PATCH 修复可备份 Passkey 登录及错误提示，更新 WebSocket 握手指纹） · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.49.2)
+> 📣 **最新发布**：[v0.49.3 发布公告](./docs/releases/release-v0.49.3.md)（PATCH 修复 React Router 和 Windows 开发工具依赖的安全问题） · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.49.3)
 
 ## 功能概览
 
@@ -188,6 +188,7 @@ make web-dist
 
 ## 发布与升级
 
+- [v0.49.3](./docs/releases/release-v0.49.3.md) 修复 React Router 的三项漏洞，以及 ESLint 开发依赖在 Windows 上的命令注入问题。运行环境只需更新 Web 静态资源。
 - [v0.49.2](./docs/releases/release-v0.49.2.md) 修复可备份 Passkey 登录及错误提示，更新 WebSocket 握手指纹。先应用 Identity 153，再更新 Identity、Relay 与 Web。
 - [v0.49.1](./docs/releases/release-v0.49.1.md) Billing 从扣费事务取得实际分摊，修复提交后回读故障导致的失败回执。升级 Billing 服务，无新增数据库迁移。
 - [v0.49.0](./docs/releases/release-v0.49.0.md) 兑换码列表和导出共用筛选条件，修复并发续期、资金操作重放、跨服务凭据暴露和 WebSocket 重发。沿用现有数据库结构。

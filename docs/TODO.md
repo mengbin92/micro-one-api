@@ -4,7 +4,7 @@
 >
 > **当前执行入口**为 [计价核验、备份恢复与真实用户验收](./design/next-stage-plan-2026-11-08.md)。
 >
-> **发布基线**为 [v0.49.2](./releases/release-v0.49.2.md)。12 月 1 日升级 Identity、Relay 及 Web，并应用 Identity 153。 [部署验证](./releases/release-v0.49.2.md#验证)
+> **发布基线**为 [v0.49.3](./releases/release-v0.49.3.md)。生产最近一次部署为 12 月 1 日的 v0.49.2，升级了 Identity、Relay 及 Web，并应用 Identity 153。 [部署验证](./releases/release-v0.49.2.md#验证)
 
 ## 当前阶段待办
 

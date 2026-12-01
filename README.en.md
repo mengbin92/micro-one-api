@@ -14,7 +14,7 @@ multi-channel API distribution and [sub2api](https://github.com/Wei-Shaw/sub2api
 for subscription windows, account pools, rate limits and usage management.
 You provide your own authorized upstream accounts and API keys.
 
-> **Latest release** · v0.49.2 fixes sign-in with backup-eligible passkeys and updates WebSocket handshake fingerprints. [Release notes](./docs/releases/release-v0.49.2.md) · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.49.2)
+> **Latest release** · v0.49.3 patches three React Router vulnerabilities and a Windows command injection issue in an ESLint dependency. [Release notes](./docs/releases/release-v0.49.3.md) · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.49.3)
 
 ## Features
 
@@ -152,6 +152,7 @@ and [repository development rules](./AGENTS.md). Both are currently maintained i
 
 ## Releases and upgrades
 
+- [v0.49.3](./docs/releases/release-v0.49.3.md) Updates React Router to 8.5.1 and the ESLint dependency cross-spawn to 7.1.2. Deploy the rebuilt Web assets.
 - [v0.49.2](./docs/releases/release-v0.49.2.md) Fixes passkey sign-in and its error message, and authenticates WebSocket pool fingerprints. Apply Identity migration 153 before updating Identity, Relay and Web.
 - [v0.49.1](./docs/releases/release-v0.49.1.md) Billing returns the settlement split from the committed transaction. Upgrade Billing only.
 - [v0.49.0](./docs/releases/release-v0.49.0.md) Redeem-code lists and exports share server-side filters. Fixes cover concurrent renewals, payment replays and WebSocket retries.

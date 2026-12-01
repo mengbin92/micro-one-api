@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.49.3] - 2026-12-01
+
+PATCH 修复 Web 路由依赖和 Windows 开发工具依赖中的安全问题。使用宿主机静态目录的部署可单独更新 Web。 [发布记录](docs/releases/release-v0.49.3.md)
+
+### Fixed
+
+- React Router 从 `8.3.0` 升级到 `8.5.1`，修复服务端渲染拒绝服务、反序列化原型污染和 HTML 刷新跳转属性的跨站脚本问题。
+- ESLint 的开发依赖 `cross-spawn` 从 `7.0.6` 升级到 `7.1.2`，修复 Windows 调用批处理文件时的命令注入问题。
+
 ## [0.49.2] - 2026-12-01
 
 PATCH 修复可备份 Passkey 登录和 Web 错误提示，并更新 Relay 的 WebSocket 握手指纹。升级前须应用 Identity 迁移 153。 [发布记录](docs/releases/release-v0.49.2.md)
