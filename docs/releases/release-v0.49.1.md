@@ -36,7 +36,9 @@ v0.49.1 是 **PATCH 修复版本**。Billing 修复 v0.49.0 在扣费已经提�
 - [x] 2026-11-21 13:18（北京时间）完成生产 Billing 单服务升级。镜像 ID 为 `sha256:b69b777b2cf822b68642c32c59c95a885a61efc7781ce57ea95b110bf71515f4`，源码摘要为 `997eca9446b9b51a44faa7cb8cac9591566f305105b2f11cf3a80deaf0c19d26`，回滚标签为 `rollback-20261121-131820`。
 - [x] 九个常驻容器均运行在 linux/amd64，重启计数为零；Billing、Admin 与 Relay 健康检查均返回 200。其他八个容器保留已验证的 v0.49.0 源码摘要，Web 沿用已验证的入口资源。
 - [x] 集成分支 CI 与 Security 均通过。Relay 的 Linux amd64 作业首次因缓存对象丢失失败，单独重跑后通过。 [CI](https://github.com/mengbin92/micro-one-api/actions/runs/44868743913/attempts/2) · [Security](https://github.com/mengbin92/micro-one-api/actions/runs/44868743968)
-- [ ] 生产带真实管理员会话的兑换码列表、导出及真实资金写入未执行。运维验收凭证在列表与导出入口均收到 401。结算写入和故障注入使用隔离实库。
+- [x] 11 月 21 日晚，生产管理员会话在相同筛选条件下验证兑换码列表为 0 行，导出的 44 字节 CSV 仅含七列表头与换行。 [管理员补验](../runbooks/full-code-review-2026-11-21.md#管理员会话)
+- [ ] 生产非空兑换码列表和对应的 CSV 数据行待核对。
+- [ ] 生产真实资金写入待验。上述结算写入及故障注入在隔离实库执行。
 
 本轮问题清单、两次上线的验收范围和回滚依据见[全仓代码复核与生产验收](../runbooks/full-code-review-2026-11-21.md)。
 
