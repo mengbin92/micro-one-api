@@ -52,8 +52,8 @@ P1–P3 表示本轮建议处理顺序。候选优先级用于安排评估，正
 
 | 优先级 | 事项 | 退出条件与当前证据 |
 | --- | --- | --- | --- |
-| P1 | C1 Passkey | 11 月 20 日已启用 RP ID / Origin，公网 begin 200，RP 与 challenge 校验通过。待实测桌面与移动注册、登录、吊销和恢复码回归。 [C1 验收](../runbooks/c1-passkey-acceptance-2026-11-12.md) |
-| P1 | C2 Rerank | 路由、鉴权与隔离回归通过。11 月 20 日生产无匹配模型与价目，确认上游渠道、模型计价与小额预算后实测 quota、账单和 usage。 [C2 验收](../runbooks/c2-rerank-acceptance-2026-11-12.md) |
+| P1 | C1 Passkey | 12 月 1 日公网挑战返回 200，凭据和三类成功审计均为 0。待实测桌面与移动注册、登录、吊销和恢复码回归。 [C1 验收](../runbooks/c1-passkey-acceptance-2026-11-12.md) |
+| P1 | C2 Rerank | 路由、鉴权与隔离回归通过。12 月 1 日核对生产目录、上下游映射与价目，未找到重排标识，确认上游渠道、模型计价与小额预算后实测 quota、账单和 usage。 [C2 验收](../runbooks/c2-rerank-acceptance-2026-11-12.md) |
 | P1 | v0.46.3 真实业务验收 | 部署及健康检查通过，Billing 冻结订阅对账回归已修，生产自然对账完成。待补真实续期、完整及截断语音流、管理写入与审计翻页、通知与 Redis 恢复。 [发布验收](../releases/release-v0.46.3.md#验证) |
 | P1（启用时） | A1 Turnstile | 11 月 20 日生产回读为关闭，site key 和 secret 均未注入。启用时使用真实服务配置和测试账号完成挑战验收。 [A1 验收](../runbooks/a1-self-service-acceptance-2026-10-27.md) |
 | P2 | 独立 usage 留证 | 原窗口跨 3 个 Relay 版本，1,289 个 send 在 Log 有唯一配对，1,244 个完整终态均为 Chat `unsupported`。新版本 48 个完整 Chat 初样均 `verified`。待同版本及配置的 48h、逐 send 覆盖、每 cohort 至少 100 样本、财务开关对照、真实收件及 ACK、amd64 性能与容量。 [生产复核](../runbooks/upstream-usage-observation.md#8-未完成与未验证) |

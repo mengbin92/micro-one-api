@@ -12,8 +12,8 @@ P1–P3 表示建议处理顺序。完整退出条件及证据见[当前路线�
 
 ### 已实现，待验收
 
-- [ ] **P1 · C1 Passkey**。生产 RP 已启用，公网挑战通过。待桌面与移动真实注册、登录、吊销。 [C1 记录](./runbooks/c1-passkey-acceptance-2026-11-12.md)
-- [ ] **P1 · C2 Rerank**。隔离回归通过。生产目录及价目无可用模型，待确认上游渠道、模型价格和小额预算，实测 quota、账单及 usage。 [C2 记录](./runbooks/c2-rerank-acceptance-2026-11-12.md)
+- [ ] **P1 · C1 Passkey**。12 月 1 日公网挑战通过，生产凭据及成功审计均为 0。待桌面与移动真实注册、登录、吊销。 [C1 记录](./runbooks/c1-passkey-acceptance-2026-11-12.md)
+- [ ] **P1 · C2 Rerank**。隔离结算回归通过。12 月 1 日生产目录、上游模型映射及价目均未检出重排标识，待确认上游渠道、模型价格和小额预算，实测 quota、账单及 usage。 [C2 记录](./runbooks/c2-rerank-acceptance-2026-11-12.md)
 - [ ] **P1 · v0.46.3 真实业务验收**。生产交付与 Billing 对账热修复已通过。待真实续期、语音终态与截断、管理写与审计翻页、通知及 Redis 恢复场景。 [发布验收](./releases/release-v0.46.3.md#验证)
 - [ ] **P1（启用时）· A1 Turnstile**。11 月 20 日生产回读为关闭，site key 和 secret 均未注入。配置后补真实挑战验收。 [A1 记录](./runbooks/a1-self-service-acceptance-2026-10-27.md)
 - [ ] **P2 · 独立 usage 留证**。原窗口跨 3 个版本，完整 Chat 终态均为 `unsupported`。新版本的 48 个初样均为 `verified`，待同版本及配置 48 小时、协议与样本量、amd64 性能、真实收件及 ACK。 [观察手册](./runbooks/upstream-usage-observation.md#8-未完成与未验证)
