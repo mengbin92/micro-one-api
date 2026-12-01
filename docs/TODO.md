@@ -4,7 +4,7 @@
 >
 > **当前执行入口**为 [计价核验、备份恢复与真实用户验收](./design/next-stage-plan-2026-11-08.md)。
 >
-> **发布基线**为 [v0.49.1](./releases/release-v0.49.1.md)。按 11 月 21 日部署记录，Billing 已升级至 v0.49.1，其余八个常驻服务与 Web 使用 v0.49.0 制品。 [分服务验收](./runbooks/full-code-review-2026-11-21.md#生产验收与保留项)
+> **发布基线**为 [v0.49.2](./releases/release-v0.49.2.md)。12 月 1 日升级 Identity、Relay 及 Web，并应用 Identity 153。 [部署验证](./releases/release-v0.49.2.md#验证)
 
 ## 当前阶段待办
 
@@ -12,7 +12,7 @@ P1–P3 表示建议处理顺序。完整退出条件及证据见[当前路线�
 
 ### 已实现，待验收
 
-- [ ] **P1 · C1 Passkey**。12 月 1 日桌面真实注册通过，生产凭据与成功审计一致。桌面主验证失败，隔离修复通过，待新注册凭据的桌面登录和吊销、移动端完整验收及恢复码回归。 [C1 记录](./runbooks/c1-passkey-acceptance-2026-11-12.md)
+- [ ] **P1 · C1 Passkey**。12 月 1 日桌面真实注册通过，生产凭据与成功审计一致。旧版桌面主验证失败，修复已通过隔离回归并上线，待新注册凭据的桌面登录和吊销、移动端完整验收及恢复码回归。 [C1 记录](./runbooks/c1-passkey-acceptance-2026-11-12.md)
 - [ ] **P1 · C2 Rerank**。隔离结算回归通过。12 月 1 日生产目录、上游模型映射及价目均未检出重排标识，待确认上游渠道、模型价格和小额预算，实测 quota、账单及 usage。 [C2 记录](./runbooks/c2-rerank-acceptance-2026-11-12.md)
 - [ ] **P1 · v0.46.3 真实业务验收**。生产交付与 Billing 对账热修复已通过。待真实续期、语音终态与截断、管理写与审计翻页、通知及 Redis 恢复场景。 [发布验收](./releases/release-v0.46.3.md#验证)
 - [ ] **P1（启用时）· A1 Turnstile**。11 月 20 日生产回读为关闭，site key 和 secret 均未注入。配置后补真实挑战验收。 [A1 记录](./runbooks/a1-self-service-acceptance-2026-10-27.md)

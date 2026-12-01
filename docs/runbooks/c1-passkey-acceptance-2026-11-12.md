@@ -1,6 +1,6 @@
 # C1：Passkey 无密码登录
 
-2026-11-12 建档，2026-12-01 复核（北京时间）。**生产桌面注册已通过。桌面登录在 Passkey 主验证阶段受阻，修复已通过隔离回归。吊销及移动端真机验收待补。** [当前路线图](../design/next-stage-plan-2026-11-08.md) · [生产部署](../releases/release-v0.46.3.md#验证)
+2026-11-12 建档，2026-12-01 复核（北京时间）。**生产桌面注册已通过。桌面登录在 Passkey 主验证阶段受阻，修复已通过隔离回归并随 v0.49.2 部署。吊销及移动端真机验收待补。** [当前路线图](../design/next-stage-plan-2026-11-08.md) · [生产部署](../releases/release-v0.46.3.md#验证)
 
 ## 执行摘要
 
@@ -37,6 +37,10 @@ Passkey（WebAuthn）注册/登录随 v0.41.0 发布（identity `dd347f03`、web
 使用公开 ES256 签名样本复现了可备份凭据的兼容问题：同一断言保留注册时的备份资格标志后通过，旧凭据转换路径则报 `Backup Eligible flag inconsistency`。迁移 153 新增 `authenticator_flags`，Identity 保存注册标志并在验证成功后持久化库返回的更新值。既有行沿用零值，原本可备份的旧凭据需要经过正常注册获得新记录。
 
 修复后，同一签名样本通过，旧零值与可备份断言不匹配时仍被拒绝。SQLite、MySQL 8.4、PostgreSQL 18 的凭据往返通过 race。真实 Identity 和管理入口的 Chrome 隔离测试在桌面及移动视口均通过，虚拟可备份凭据完成注册、主验证、第二因子和登录。 [签名回归](../../app/identity/internal/biz/passkey_test.go) · [存储回归](../../app/identity/internal/data/passkey_test.go) · [浏览器回归](../../web/e2e/a2-security.spec.ts)
+
+### 12 月 1 日生产更新
+
+迁移 153 已应用，迁移前后凭据行数均为 1，旧行标志为 0。Identity 与 Web 的新制品已上线。公网登录页及登录脚本与构建制品一致，公网挑战返回 200。该次烟测覆盖登录起点，使用新凭据完成真实设备签名、第二因子和吊销仍待验收。 [生产验证与回滚](../releases/release-v0.49.2.md#验证)
 
 ## 待维护者验收项
 
