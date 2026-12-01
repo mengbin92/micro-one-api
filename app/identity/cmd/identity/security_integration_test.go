@@ -261,7 +261,12 @@ func TestSecurityOwnerIntegration(t *testing.T) {
 				t.Cleanup(browserFront.Close)
 				command := exec.Command("npm", "exec", "playwright", "test", "--", "--config=playwright.a2.config.ts")
 				command.Dir = filepath.Join(root, "web")
-				command.Env = append(os.Environ(), "A2_BASE_URL="+browserFront.URL)
+				_, port, e := net.SplitHostPort(browserFront.Listener.Addr().String())
+				require.NoError(t, e)
+				origin := "http://localhost:" + port
+				t.Setenv("IDENTITY_PASSKEY_RP_ID", "localhost")
+				t.Setenv("IDENTITY_PASSKEY_ORIGIN", origin)
+				command.Env = append(os.Environ(), "A2_BASE_URL="+origin)
 				output, e := command.CombinedOutput()
 				t.Log(string(output))
 				require.NoError(t, e)

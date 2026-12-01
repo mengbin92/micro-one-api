@@ -2,9 +2,15 @@ package biz
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/stretchr/testify/require"
 
 	"micro-one-api/pkg/jsonx"
 )
@@ -130,4 +136,32 @@ func TestCompletePasskeyLoginRejectsDecoyCeremony(t *testing.T) {
 	if !errors.Is(err, ErrMFAInvalid) {
 		t.Fatalf("decoy ceremony error = %v, want ErrMFAInvalid", err)
 	}
+}
+
+// The signed example.org ES256 assertion is the public WebAuthn specification vector
+// used in go-webauthn's TestValidateLogin_Full.
+func TestPasskeySyncedCredentialLogin(t *testing.T) {
+	body, err := os.ReadFile("testdata/passkey_synced_assertion.json")
+	require.NoError(t, err)
+	assertion, err := protocol.ParseCredentialRequestResponseBytes(body)
+	require.NoError(t, err)
+	publicKey, err := hex.DecodeString("a5010203262001215820afefa16f97ca9b2d23eb86ccb64098d20db90856062eb249c33a9b672f26df61225820930a56b87a2fca66334b03458abf879717c12cc68ed73290af2e2664796b9220")
+	require.NoError(t, err)
+	flags := protocol.FlagUserPresent | protocol.FlagBackupEligible | protocol.FlagBackupState
+	enrolled := webauthn.Credential{ID: assertion.RawID, PublicKey: publicKey, Flags: webauthn.NewCredentialFlags(flags)}
+	record := newPasskeyCredential(&enrolled, "desktop", time.Now())
+	user := PasskeyUser{ID: 1, Creds: []PasskeyCredential{record}}
+	web, err := webauthn.New(&webauthn.Config{RPID: "example.org", RPDisplayName: "Example", RPOrigins: []string{"https://example.org"}})
+	require.NoError(t, err)
+	session := webauthn.SessionData{UserID: user.WebAuthnID(), Challenge: "OcDnUhQXulTUPo3JUXT0I97pvzzYBP9tZchXyav01Ag", AllowedCredentialIDs: [][]byte{enrolled.ID}}
+	verified, err := web.ValidateLogin(user, session, assertion)
+	require.NoError(t, err)
+	require.Equal(t, flags, verified.Flags.ProtocolValue())
+	require.False(t, verified.Authenticator.CloneWarning)
+
+	// Older records carry no registration-time flags. An assertion alone
+	// cannot establish backup eligibility for them.
+	user.Creds[0].AuthenticatorFlags = 0
+	_, err = web.ValidateLogin(user, session, assertion)
+	require.Error(t, err)
 }

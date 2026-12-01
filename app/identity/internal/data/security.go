@@ -163,15 +163,16 @@ func newMFA(s biz.MFAState, key []byte) (mfaModel, error) {
 // public key is AES-GCM ciphertext just like MFA secrets; the attestation
 // statement and transports stay plaintext metadata.
 type passkeyModel struct {
-	CredentialID []byte `gorm:"primaryKey;column:credential_id"`
-	UserID       int64  `gorm:"index"`
-	PublicKey    string
-	Attestation  string
-	Transport    string
-	Name         string
-	SignCount    uint32
-	CreatedAt    int64
-	LastUsedAt   int64
+	CredentialID       []byte `gorm:"primaryKey;column:credential_id"`
+	UserID             int64  `gorm:"index"`
+	PublicKey          string
+	Attestation        string
+	Transport          string
+	Name               string
+	SignCount          uint32
+	AuthenticatorFlags uint8
+	CreatedAt          int64
+	LastUsedAt         int64
 }
 
 func (passkeyModel) TableName() string { return "identity_passkey" }
@@ -256,7 +257,7 @@ func toBizPasskey(p passkeyModel, key []byte) (biz.PasskeyCredential, error) {
 	if err != nil {
 		return biz.PasskeyCredential{}, biz.ErrMFAUnavailable
 	}
-	c := biz.PasskeyCredential{ID: append([]byte(nil), p.CredentialID...), PublicKey: []byte(pub), Attestation: p.Attestation, Name: p.Name, SignCount: p.SignCount, CreatedAt: p.CreatedAt, LastUsedAt: p.LastUsedAt}
+	c := biz.PasskeyCredential{ID: append([]byte(nil), p.CredentialID...), PublicKey: []byte(pub), Attestation: p.Attestation, Name: p.Name, SignCount: p.SignCount, AuthenticatorFlags: p.AuthenticatorFlags, CreatedAt: p.CreatedAt, LastUsedAt: p.LastUsedAt}
 	if err = jsonx.Unmarshal([]byte(p.Transport), &c.Transport); err != nil {
 		return biz.PasskeyCredential{}, biz.ErrMFAUnavailable
 	}
@@ -272,5 +273,5 @@ func newPasskey(userID int64, c biz.PasskeyCredential, key []byte) (passkeyModel
 	if err != nil {
 		return passkeyModel{}, biz.ErrMFAUnavailable
 	}
-	return passkeyModel{CredentialID: append([]byte(nil), c.ID...), UserID: userID, PublicKey: pub, Attestation: c.Attestation, Transport: string(transport), Name: c.Name, SignCount: c.SignCount, CreatedAt: c.CreatedAt, LastUsedAt: c.LastUsedAt}, nil
+	return passkeyModel{CredentialID: append([]byte(nil), c.ID...), UserID: userID, PublicKey: pub, Attestation: c.Attestation, Transport: string(transport), Name: c.Name, SignCount: c.SignCount, AuthenticatorFlags: c.AuthenticatorFlags, CreatedAt: c.CreatedAt, LastUsedAt: c.LastUsedAt}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/stretchr/testify/require"
 
 	"micro-one-api/app/identity/internal/biz"
@@ -21,13 +22,14 @@ func TestPasskeyRepoDialects(t *testing.T) {
 			repo := NewPasskeyRepo(f.repo.(*iamRepo).data, []byte("01234567890123456789012345678901"))
 
 			cred := biz.PasskeyCredential{
-				ID:          []byte("cred-1"),
-				PublicKey:   []byte("cose-public-key"),
-				Attestation: "none",
-				Transport:   []string{"usb", "nfc"},
-				Name:        "YubiKey",
-				SignCount:   7,
-				CreatedAt:   time.Now().UnixMilli(),
+				ID:                 []byte("cred-1"),
+				PublicKey:          []byte("cose-public-key"),
+				Attestation:        "none",
+				Transport:          []string{"usb", "nfc"},
+				Name:               "YubiKey",
+				SignCount:          7,
+				AuthenticatorFlags: uint8(protocol.FlagUserPresent | protocol.FlagBackupEligible),
+				CreatedAt:          time.Now().UnixMilli(),
 			}
 			f.setup(func(ctx context.Context, tx biz.IAMTx) error {
 				return repo.Save(ctx, tx, user.ID, cred)
@@ -52,6 +54,7 @@ func TestPasskeyRepoDialects(t *testing.T) {
 			require.Equal(t, cred.Transport, listed[0].Transport)
 			require.Equal(t, cred.Name, listed[0].Name)
 			require.Equal(t, cred.SignCount, listed[0].SignCount)
+			require.Equal(t, cred.AuthenticatorFlags, listed[0].AuthenticatorFlags)
 
 			// Public key is ciphertext at rest, not the raw COSE bytes.
 			var raw string
@@ -63,6 +66,7 @@ func TestPasskeyRepoDialects(t *testing.T) {
 
 			// Save again updates last_used_at without duplicating.
 			updated := listed[0]
+			updated.AuthenticatorFlags |= uint8(protocol.FlagBackupState)
 			updated.LastUsedAt = time.Now().UnixMilli()
 			f.setup(func(ctx context.Context, tx biz.IAMTx) error {
 				return repo.Save(ctx, tx, user.ID, updated)
@@ -70,6 +74,7 @@ func TestPasskeyRepoDialects(t *testing.T) {
 			listed = list(user.ID)
 			require.Len(t, listed, 1)
 			require.Equal(t, updated.LastUsedAt, listed[0].LastUsedAt)
+			require.Equal(t, updated.AuthenticatorFlags, listed[0].AuthenticatorFlags)
 
 			// A credential_id owned by another account must not be overwritten
 			// or re-bound (enrollment is client-supplied with no attestation

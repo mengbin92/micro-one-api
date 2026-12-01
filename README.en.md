@@ -14,9 +14,7 @@ multi-channel API distribution and [sub2api](https://github.com/Wei-Shaw/sub2api
 for subscription windows, account pools, rate limits and usage management.
 You provide your own authorized upstream accounts and API keys.
 
-> [v0.48.1](./docs/releases/release-v0.48.1.md) fixes announcement publication and
-> expiry feedback. Previous release [v0.48.0](./docs/releases/release-v0.48.0.md).
-> [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.48.1)
+> **Latest release** · v0.49.2 fixes sign-in with backup-eligible passkeys and updates WebSocket handshake fingerprints. [Release notes](./docs/releases/release-v0.49.2.md) · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.49.2)
 
 ## Features
 
@@ -154,6 +152,22 @@ and [repository development rules](./AGENTS.md). Both are currently maintained i
 
 ## Releases and upgrades
 
+- [v0.49.2](./docs/releases/release-v0.49.2.md) Fixes passkey sign-in and its error message, and authenticates WebSocket pool fingerprints. Apply Identity migration 153 before updating Identity, Relay and Web.
+- [v0.49.1](./docs/releases/release-v0.49.1.md) Billing returns the settlement split from the committed transaction. Upgrade Billing only.
+- [v0.49.0](./docs/releases/release-v0.49.0.md) Redeem-code lists and exports share server-side filters. Fixes cover concurrent renewals, payment replays and WebSocket retries.
+- [v0.48.1](./docs/releases/release-v0.48.1.md) The console explains invalid announcement expiry times and preserves drafts for correction.
+- [v0.48.0](./docs/releases/release-v0.48.0.md) Adds voice activity detection, standalone transcription, streaming speech synthesis, device-code account binding and probe usage records.
+- [v0.47.0](./docs/releases/release-v0.47.0.md) Adds short-lived API keys restricted to a routing group and fixes reconciliation and usage observation.
+- [v0.46.3](./docs/releases/release-v0.46.3.md) Fixes subscription settlement, audio stream shutdown, admin write retries and background jobs.
+- [v0.46.2](./docs/releases/release-v0.46.2.md) Restores bidirectional WebSocket connections for realtime voice.
+- [v0.46.1](./docs/releases/release-v0.46.1.md) Fixes the security verification prompt when creating a key restricted to a routing group.
+- [v0.46.0](./docs/releases/release-v0.46.0.md) Adds speech synthesis, streaming recognition and realtime voice conversations.
+- [v0.45.5](./docs/releases/release-v0.45.5.md) Fixes IAM revision handling for user group changes.
+- [v0.45.4](./docs/releases/release-v0.45.4.md) Restores model and routing authorization for requests pinned to a channel.
+- [v0.45.3](./docs/releases/release-v0.45.3.md) Fixes stale revisions when enabling tested channels and editing subscriptions, models and routing groups.
+- [v0.45.2](./docs/releases/release-v0.45.2.md) Fixes revision validation for admin subscription assignments.
+- [v0.45.1](./docs/releases/release-v0.45.1.md) Fixes stale revisions on repeat subscription edits and simplifies expiry and quota policy selection.
+- [v0.45.0](./docs/releases/release-v0.45.0.md) Adds independent upstream usage records, restricted queries and anomaly alerts.
 - [v0.44.1](./docs/releases/release-v0.44.1.md): PATCH fixes for relay/billing recovery
   authorization, stale-route backfill and MySQL replay in migration 151, concurrent
   model creation, and missing or duplicate cross-owner operation audits. Actor-name

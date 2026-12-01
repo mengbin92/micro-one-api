@@ -14,6 +14,13 @@ function totp(secret: string) {
 }
 
 test('enroll, save recovery codes, finish MFA login and authorize token creation with real owners', async ({ page }, testInfo) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true,
+    defaultBackupEligibility: true, defaultBackupState: true,
+  } });
   const username = `browser-mfa-${testInfo.project.name}`;
   const registration = await page.request.post('/api/user/register', { data: { username, password: 'password123', email: `${username}@example.test` } });
   expect((await registration.json()).success).toBe(true);
@@ -33,6 +40,9 @@ test('enroll, save recovery codes, finish MFA login and authorize token creation
   await page.getByRole('button', { name: '验证并继续' }).click();
   await expect(page.locator('#security-center code')).toBeVisible();
   await page.locator('#security-center').getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByPlaceholder('通行密钥名称（可选）').fill('browser-passkey');
+  await page.getByRole('button', { name: '添加通行密钥' }).click();
+  await expect(page.locator('#security-center li')).toContainText('browser-passkey');
   await page.getByRole('button', { name: '设置双重认证', exact: true }).click();
   await expect(page.getByRole('link', { name: '在验证器应用中打开' })).toHaveAttribute('href', /^otpauth:\/\/totp\/.+/);
   const secret = (await page.locator('#security-center code').textContent())!;
@@ -71,8 +81,10 @@ test('enroll, save recovery codes, finish MFA login and authorize token creation
   expect(rotated).toHaveLength(10);
   await page.getByRole('button', { name: '已保存，重新登录' }).click();
   await page.getByLabel('用户名', { exact: true }).fill(username);
-  await page.getByLabel('密码', { exact: true }).fill('password123');
-  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('button', { name: '使用通行密钥登录', exact: true }).click();
+  await page.getByRole('button', { name: '继续', exact: true }).click();
+  await expect(page.getByLabel('验证码或恢复码')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('token'))).toBeNull();
   await page.getByLabel('验证码或恢复码').fill(recoveryCodes[2]);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('验证码无效、过期或已使用');

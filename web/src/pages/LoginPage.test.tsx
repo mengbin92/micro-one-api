@@ -427,6 +427,23 @@ describe('LoginPage passkey sign-in', () => {
     expect(JSON.parse(complete.attestation ?? '{}')).toMatchObject({ id: 'cred-1', type: 'public-key' });
   });
 
+  it('shows a passkey error when Identity rejects the assertion', async () => {
+    const user = userEvent.setup();
+    stubPasskeyPlatform();
+    server.use(
+      http.post('/api/user/security/passkey/login/begin', () => HttpResponse.json({
+        options: JSON.stringify({ challenge: 'Y2hhbGxlbmdl' }), ceremony: 'test-ceremony',
+      })),
+      http.post('/api/user/security/passkey/login/complete', () =>
+        HttpResponse.json({ reason: 'MFA_INVALID' }, { status: 400 })),
+    );
+    renderWithQuery(<MemoryRouter initialEntries={['/login']}><LoginPage /></MemoryRouter>);
+    await user.type(screen.getByLabelText('用户名'), 'alice');
+    await user.click(screen.getByRole('button', { name: '使用通行密钥登录' }));
+    await user.click(screen.getByRole('button', { name: '继续' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('通行密钥验证失败，请重新登录。');
+  });
+
   it('keeps the password required for password sign-in', () => {
     stubPasskeyPlatform();
     renderWithQuery(<MemoryRouter initialEntries={['/login']}><LoginPage /></MemoryRouter>);
