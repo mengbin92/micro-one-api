@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-01
+
+PATCH 修复可备份 Passkey 登录和 Web 错误提示，并更新 Relay 的 WebSocket 握手指纹。升级前须应用 Identity 迁移 153。 [发布记录](docs/releases/release-v0.49.2.md)
+
+### Fixed
+
+- Identity 持久化注册和成功断言的认证器标志，Web 区分通行密钥验证失败与动态验证码错误。旧版注册的可备份凭据需重新注册。
+- Relay 对 Responses WebSocket 连接池的握手指纹使用每个池独立的 HMAC 密钥。
+
 ## [0.49.1] - 2026-11-21
 
 PATCH 修复 Billing 已完成扣费却因回读失败而返回失败回执的问题。沿用现有接口和数据库结构。 [发布记录](docs/releases/release-v0.49.1.md)
