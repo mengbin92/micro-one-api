@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Web 开发依赖 `minimatch` 从 `11.0.3` 升级到 `11.0.10`，修复通配符模式编译耗时过长及字面量转义匹配错误（CVE-2026-140008、CVE-2026-140006）。
+
 ## [0.49.3] - 2026-12-01
 
 PATCH 修复 Web 路由依赖和 Windows 开发工具依赖中的安全问题。使用宿主机静态目录的部署可单独更新 Web。 [发布记录](docs/releases/release-v0.49.3.md)
