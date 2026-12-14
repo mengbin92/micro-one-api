@@ -65,6 +65,9 @@ func (t *SettleTask) ValidateReceipt() error {
 	if t == nil || t.ReservationID == "" || len(t.ReservationID) > 128 {
 		return ErrSettlementReceiptInvalid
 	}
+	if !billingdomain.ValidSessionScope(t.Usage.SessionGroup, t.Usage.SessionHash) || t.Usage.SessionWindowSeconds < 0 || t.Usage.SessionWindowSeconds > 86400 {
+		return ErrSettlementReceiptInvalid
+	}
 	if t.AcceptedPayloadDigest != "" {
 		digest, err := t.PayloadDigest()
 		if err != nil || digest != t.AcceptedPayloadDigest {

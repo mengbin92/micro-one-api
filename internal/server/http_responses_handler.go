@@ -98,7 +98,7 @@ func (s *HTTPServer) handleResponsesCreateLike(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if s.hybridAdaptorEnabled && plan.Channel != nil && isSubscriptionChannel(plan.Channel.Type) {
-		s.handleResponsesCreateLikeViaAdaptor(w, r, plan, clientModel, body)
+		s.handleResponsesCreateLikeViaAdaptor(w, r, plan, clientModel, body, sessionHash)
 		return
 	}
 	upstreamBody := rewriteRawModel(body, plan.ResolvedModel)

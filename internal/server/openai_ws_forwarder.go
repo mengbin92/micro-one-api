@@ -174,6 +174,10 @@ func (s *HTTPServer) handleResponsesWebSocket(ctx context.Context, w http.Respon
 			s.wsScheduler.BindSession(ctx, plan, sessionHash)
 		}
 	}
+	if !validRelaySession(plan, sessionHash) {
+		closeOpenAIWSClientConn(wsConn, coderws.StatusPolicyViolation, invalidSessionScope)
+		return
+	}
 	if tracked != nil {
 		tracked.SetMetadata("model", clientModel)
 		tracked.SetMetadata("user_id", fmt.Sprintf("%d", plan.Auth.UserID))

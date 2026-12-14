@@ -327,6 +327,9 @@ func (h httpRelayLifecycleHooks) AcquireRelayAttempt(ctx context.Context, plan *
 	if h.s == nil || plan == nil || plan.Channel == nil || plan.Channel.SubscriptionAccountID <= 0 {
 		return func() {}, nil
 	}
+	if !validRelaySession(plan, req.SessionHash) {
+		return nil, &relaybiz.RetryableError{Status: http.StatusBadRequest, Err: errors.New(invalidSessionScope), Retryable: new(false), NoUpstreamAttempt: true}
+	}
 	accountID := subscriptionAccountIDFromPlan(plan)
 	var concurrencyLimit, rpmLimit int32
 	var sessionWindowLimitUSD float64

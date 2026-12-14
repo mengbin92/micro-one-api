@@ -291,7 +291,7 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	if len(req.ActualServiceTier) > 64 || (req.ServiceTierStatus != "" && req.ServiceTierStatus != "reported" && req.ServiceTierStatus != "missing" && req.ServiceTierStatus != "unknown" && req.ServiceTierStatus != "conflict") {
 		return nil, biz.ErrServiceTierUnsupported
 	}
-	if req.GetQuotaTokenId() < 0 || len(req.GetSessionGroup()) > 128 || len(req.GetSessionHash()) > 256 || req.GetSessionWindowSeconds() < 0 || req.GetSessionWindowSeconds() > 86400 {
+	if req.GetQuotaTokenId() < 0 || !billingdomain.ValidSessionScope(req.GetSessionGroup(), req.GetSessionHash()) || req.GetSessionWindowSeconds() < 0 || req.GetSessionWindowSeconds() > 86400 {
 		return nil, biz.ErrSettlementReceiptInvalid
 	}
 	usage := billingdto.CommitUsage(req)

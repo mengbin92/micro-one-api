@@ -84,11 +84,9 @@ func (s *HTTPServer) handleResponsesCreateLikeViaAdaptor(
 	plan *relaybiz.RelayPlan,
 	clientModel string,
 	rawBody []byte,
+	sessionHash string,
 ) {
-	// The Responses/WS path keeps its existing session -> channel stickiness
-	// (wsScheduler); it does not participate in the new account-stickiness bind
-	// (empty sessionHash), so the two mechanisms don't double-bind.
-	s.handleSubscriptionAccountViaAdaptor(w, r, plan, clientModel, rawBody, relayadaptor.FormatOpenAIResponses, "")
+	s.handleSubscriptionAccountViaAdaptor(w, r, plan, clientModel, rawBody, relayadaptor.FormatOpenAIResponses, sessionHash)
 }
 
 func (s *HTTPServer) handleSubscriptionAccountViaAdaptor(
@@ -174,7 +172,10 @@ func (s *HTTPServer) handleSubscriptionAccountViaAdaptor(
 		// switch naturally rebinds to the sibling that succeeded.
 		if subscriptionAttemptSucceeded(result) {
 			finalSuccess = true
-			s.bindSubscriptionSession(r.Context(), plan.Auth.Group, sessionHash, current)
+			// Responses uses the WS scheduler for stickiness, but shares metering.
+			if inbound != relayadaptor.FormatOpenAIResponses {
+				s.bindSubscriptionSession(r.Context(), plan.Auth.Group, sessionHash, current)
+			}
 		}
 		result.write(w)
 		// Finalize the selection observation with the execution outcome.
@@ -226,6 +227,9 @@ const (
 // can try a sibling account. Cross-account failover itself is handled by the
 // caller.
 func (s *HTTPServer) runSubscriptionAttempt(r *http.Request, current *relaybiz.RelayPlan, clientModel string, rawBody []byte, inbound relayadaptor.Format, sessionHash string) subscriptionAdaptorResult {
+	if !validRelaySession(current, sessionHash) {
+		return subscriptionAdaptorResult{statusCode: http.StatusBadRequest, attemptCount: 1, err: fmt.Errorf(invalidSessionScope), write: func(w http.ResponseWriter) { s.writeError(w, http.StatusBadRequest, invalidSessionScope) }}
+	}
 	if err := rejectUnsupportedServiceTier(r.Context()); err != nil {
 		return subscriptionAdaptorResult{statusCode: http.StatusBadRequest, err: err, write: func(w http.ResponseWriter) { s.writeError(w, http.StatusBadRequest, err.Error()) }}
 	}

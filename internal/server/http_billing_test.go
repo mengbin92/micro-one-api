@@ -5,6 +5,9 @@ import (
 	stderrors "errors"
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -392,5 +395,36 @@ func TestCommitQuotaConflictNeverRecoversDifferentPayload(t *testing.T) {
 	err := server.commitQuota(t.Context(), "r", 20, true, usageLogInput{UserID: 1, RequestID: "attempt"})
 	if !stderrors.Is(err, conflict) || client.commits != 1 || client.listAttemptsCalls != 0 {
 		t.Fatalf("conflict=%v commits=%d recoveries=%d", err, client.commits, client.listAttemptsCalls)
+	}
+}
+
+func TestSessionScopeBeforeReserve(t *testing.T) {
+	for _, tc := range []struct {
+		group, hash string
+		valid       bool
+	}{
+		{strings.Repeat("g", 128), strings.Repeat("a", 256), true},
+		{"g", strings.Repeat("a", 257), false},
+		{"g", strings.Repeat("界", 86), false},
+		{strings.Repeat("g", 129), "s", false},
+	} {
+		plan := &relaybiz.RelayPlan{Auth: &relaybiz.AuthSnapshot{UserID: 1, Group: tc.group}, Channel: &relaybiz.Channel{ID: 1, SubscriptionAccountID: 1}, Account: &relaybiz.SubscriptionAccount{ID: 1, SessionWindowLimitUSD: 1}}
+		if validRelaySession(plan, tc.hash) != tc.valid {
+			t.Fatal("session scope boundary")
+		}
+		if tc.valid {
+			continue
+		}
+		billing := &rawBillingClient{}
+		s := &HTTPServer{billingClient: billing}
+		_, err := (httpRelayLifecycleHooks{s: s}).AcquireRelayAttempt(t.Context(), plan, relaybiz.ExecutorRequest{SessionHash: tc.hash})
+		if statusCodeFromError(err) != http.StatusBadRequest {
+			t.Fatalf("executor err=%v", err)
+		}
+		w := httptest.NewRecorder()
+		s.handleChatCompletionsViaAdaptor(w, httptest.NewRequest(http.MethodPost, "/", nil), plan, "m", nil, tc.hash)
+		if w.Code != http.StatusBadRequest || len(billing.reserveRequests) > 0 {
+			t.Fatalf("status=%d reservations=%d", w.Code, len(billing.reserveRequests))
+		}
 	}
 }

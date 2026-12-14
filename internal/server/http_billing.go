@@ -123,6 +123,12 @@ func (s *HTTPServer) logPostResponseCommitError(err error) {
 	}
 }
 
+func validRelaySession(plan *relaybiz.RelayPlan, hash string) bool {
+	return hash == "" || (plan != nil && plan.Auth != nil && billingdomain.ValidSessionScope(plan.Auth.Group, hash))
+}
+
+const invalidSessionScope = "invalid session scope"
+
 func (s *HTTPServer) reserveQuota(ctx context.Context, userID, requestID string, estimatedTokens int64, model, channelID string, subscriptionAccountID int64, contexts ...*routing.ResolvedRoutingContext) (*billingv1.ReserveQuotaResponse, error) {
 	trace := requesttrace.FromContext(ctx)
 	if trace.RootRequestID == "" {
@@ -358,6 +364,10 @@ func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID 
 		req.SubscriptionAccountId = detail.SubscriptionAccountID
 		req.QuotaTokenId = detail.TokenID
 		if detail.SubscriptionAccountID > 0 && detail.SessionWindowLimitUSD > 0 && strings.TrimSpace(detail.SessionHash) != "" {
+			if !billingdomain.ValidSessionScope(detail.Group, detail.SessionHash) {
+				applogger.Log.Error("invalid session scope after forward", zap.String("reservation_id", reservationID))
+				return nil, stderrors.New(invalidSessionScope)
+			}
 			req.RequireFinalAmount = true
 			req.SessionGroup, req.SessionHash = detail.Group, detail.SessionHash
 			req.SessionWindowSeconds = min(86400, max(1, int64(s.openAIWSStickyTTL()/time.Second)))

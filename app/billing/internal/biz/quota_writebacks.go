@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	billingdomain "micro-one-api/domain/billing"
 	subscriptionbiz "micro-one-api/domain/subscription/biz"
 	applogger "micro-one-api/platform/logging"
 
@@ -47,7 +48,7 @@ func (uc *BillingUsecase) queueQuotaWriteback(ctx context.Context, tx subscripti
 		w.TokenID, w.Tokens = usage.QuotaTokenID, tokens
 	}
 	if cost > 0 && usage.SubscriptionAccountID > 0 && usage.SessionWindowSeconds > 0 && strings.TrimSpace(usage.SessionHash) != "" {
-		if usage.SessionWindowSeconds > 86400 || len(usage.SessionGroup) > 128 || len(usage.SessionHash) > 256 {
+		if usage.SessionWindowSeconds > 86400 || !billingdomain.ValidSessionScope(usage.SessionGroup, usage.SessionHash) {
 			return ErrSettlementReceiptInvalid
 		}
 		w.SessionGroup, w.SessionHash = usage.SessionGroup, usage.SessionHash

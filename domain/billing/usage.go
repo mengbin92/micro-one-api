@@ -1,5 +1,12 @@
 package billing
 
+import "unicode/utf8"
+
+// Session scope is stored and replayed verbatim. Truncation could merge keys.
+func ValidSessionScope(group, hash string) bool {
+	return len(group) <= 128 && len(hash) <= 256 && utf8.ValidString(group) && utf8.ValidString(hash)
+}
+
 type CanonicalBuckets struct {
 	UncachedInputTokens   int64
 	CacheReadTokens       int64
