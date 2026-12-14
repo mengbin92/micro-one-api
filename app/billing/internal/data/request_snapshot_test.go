@@ -517,3 +517,30 @@ func TestWindowSplitIndependentOfPriorHolds(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaWritebackReviewSurvivesStaleAck(t *testing.T) {
+	for _, driver := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.RoutingContextDB(t, driver)
+			repo := NewQuotaWritebackRepo(NewOwnerDataWithDB(db))
+			require.NoError(t, db.Create(&quotaWritebackModel{ReservationID: "r", TokenID: 3, UserID: 7, Tokens: 12}).Error)
+			now := time.Now()
+			first, err := repo.ClaimQuotaWriteback(ctx, now)
+			require.NoError(t, err)
+			require.NotNil(t, first)
+			next, err := repo.ClaimQuotaWriteback(ctx, now.Add(time.Minute*2))
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			require.ErrorIs(t, repo.HoldQuotaWriteback(ctx, *first, "missing"), biz.ErrSettlementClaimLost)
+			require.NoError(t, repo.HoldQuotaWriteback(ctx, *next, "missing"))
+			require.NoError(t, repo.AcknowledgeQuotaWriteback(ctx, *next))
+			item, err := repo.ClaimQuotaWriteback(ctx, now.Add(time.Hour))
+			require.NoError(t, err)
+			require.Nil(t, item)
+			var count int64
+			require.NoError(t, db.Model(&quotaWritebackModel{}).Where("review_reason = ?", "missing").Count(&count).Error)
+			require.EqualValues(t, 1, count)
+		})
+	}
+}

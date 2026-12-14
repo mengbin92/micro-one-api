@@ -311,3 +311,9 @@ HTTP、Responses WebSocket 和 gRPC Relay 共用普通预扣续租逻辑。
 普通请求的续租有效期由 Billing 确认。续租暂时失败时只允许在已确认的有效期内重试。明确关闭、有效期届满或到达硬截止时，Relay 取消执行及流转发，记录预扣标识供核对。已发出的内容不能撤回，不重新请求上游。正常提交和释放先停止心跳，原生证据路径独立运行。
 
 普通 WebSocket 终态即使没有输入、输出两个字段，也保留独立报告的总量、缓存读取和各档缓存写入。判定失败或取消是否无用量前检查所有桶。仅有总量时不自行分配到输入桶，仍交给现有用量规则。
+
+### Key 消费重放与待核对任务
+
+内部 ConsumeTokenQuota 以 reservation_id、user_id、token_id 匹配原始回执，要求 amount 一致。删除 Key 后仍能确认此前成功的扣减。同一回执金额冲突返回 QUOTA_RECEIPT_AMOUNT_CONFLICT。没有匹配回执且对应 Key 不存在时返回 QUOTA_RECEIPT_TARGET_MISSING，不暴露其他归属的信息。
+
+Billing 在会话成本已投递或窗口已结束后，将上述两种明确拒绝写入 billing_quota_writebacks.review_reason，保留原记录等待人工核对，禁止当成成功删除。网络、存储及会话写入失败继续重试。仅当人工核实目标和金额后才可重新投递，不自动修改余额。上线前应用 156、157 并更新全部 Billing worker，再升级 Identity 与 Relay。

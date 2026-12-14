@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +28,14 @@ type QuotaWriteback struct {
 	NextAttempt   int64
 }
 
+// QuotaWritebackReview marks an authoritative rejection after the other
+// independent delivery (if any) has succeeded. Preserve the row for reconciliation.
+type QuotaWritebackReview struct{ Reason string }
+
+func (e *QuotaWritebackReview) Error() string { return e.Reason }
+
 type QuotaWritebackRepo interface {
+	HoldQuotaWriteback(context.Context, QuotaWriteback, string) error
 	ClaimQuotaWriteback(context.Context, time.Time) (*QuotaWriteback, error)
 	AcknowledgeQuotaWriteback(context.Context, QuotaWriteback) error
 }
@@ -118,6 +126,11 @@ func (w *QuotaWritebackWorker) processOne(ctx context.Context) bool {
 	}
 	if err = w.delivery.DeliverQuotaWriteback(ctx, *task); err == nil {
 		err = w.repo.AcknowledgeQuotaWriteback(ctx, *task)
+	} else if review, ok := errors.AsType[*QuotaWritebackReview](err); ok {
+		err = w.repo.HoldQuotaWriteback(ctx, *task, review.Reason)
+		if err == nil {
+			applogger.Log.Error("committed quota writeback requires review", zap.String("reservation_id", task.ReservationID), zap.String("reason", review.Reason))
+		}
 	}
 	if err != nil {
 		applogger.Log.Warn("committed quota writeback pending retry", zap.String("reservation_id", task.ReservationID), zap.Error(err))

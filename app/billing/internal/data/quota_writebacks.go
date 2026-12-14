@@ -24,13 +24,13 @@ func (r *reservationRepo) InsertQuotaWriteback(ctx context.Context, tx subscript
 func (r *reservationRepo) ClaimQuotaWriteback(ctx context.Context, now time.Time) (*biz.QuotaWriteback, error) {
 	db := r.data.db.WithContext(ctx)
 	var row quotaWritebackModel
-	candidate := db.Where("next_attempt <= ?", now.Unix()).Order("next_attempt, reservation_id").Limit(1).Find(&row)
+	candidate := db.Where("review_reason = ? AND next_attempt <= ?", "", now.Unix()).Order("next_attempt, reservation_id").Limit(1).Find(&row)
 	if candidate.Error != nil || candidate.RowsAffected == 0 {
 		return nil, candidate.Error
 	}
 	lease := now.Add(time.Minute).Unix()
 	result := db.Model(&quotaWritebackModel{}).
-		Where("reservation_id = ? AND next_attempt = ?", row.ReservationID, row.NextAttempt).
+		Where("reservation_id = ? AND next_attempt = ? AND review_reason = ?", row.ReservationID, row.NextAttempt, "").
 		Update("next_attempt", lease)
 	if result.Error != nil || result.RowsAffected != 1 {
 		return nil, result.Error
@@ -41,6 +41,19 @@ func (r *reservationRepo) ClaimQuotaWriteback(ctx context.Context, now time.Time
 }
 
 func (r *reservationRepo) AcknowledgeQuotaWriteback(ctx context.Context, w biz.QuotaWriteback) error {
-	return r.data.db.WithContext(ctx).Where("reservation_id = ? AND next_attempt = ?", w.ReservationID, w.NextAttempt).
+	return r.data.db.WithContext(ctx).Where("reservation_id = ? AND next_attempt = ? AND review_reason = ?", w.ReservationID, w.NextAttempt, "").
 		Delete(&quotaWritebackModel{}).Error
+}
+
+func (r *reservationRepo) HoldQuotaWriteback(ctx context.Context, w biz.QuotaWriteback, reason string) error {
+	result := r.data.db.WithContext(ctx).Model(&quotaWritebackModel{}).
+		Where("reservation_id = ? AND next_attempt = ? AND review_reason = ?", w.ReservationID, w.NextAttempt, "").
+		Update("review_reason", reason)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return biz.ErrSettlementClaimLost
+	}
+	return nil
 }

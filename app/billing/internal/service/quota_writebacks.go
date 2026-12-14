@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"time"
 
 	identityv1 "micro-one-api/api/identity/v1"
@@ -32,6 +33,13 @@ func (d *quotaWritebackDelivery) DeliverQuotaWriteback(ctx context.Context, w bi
 	}
 	if ttl := time.Until(time.Unix(w.SessionUntil, 0)); w.SessionHash != "" && ttl >= time.Millisecond {
 		sessionErr = d.session(ctx, w.SessionGroup, w.SessionHash, w.AccountID, w.ReservationID, float64(w.Amount)/float64(biz.AmountScale), ttl)
+	}
+	if sessionErr == nil && tokenErr != nil {
+		reason := kerrors.Reason(tokenErr)
+		switch reason {
+		case identityv1.QuotaReceiptErrorReason_QUOTA_RECEIPT_AMOUNT_CONFLICT.String(), identityv1.QuotaReceiptErrorReason_QUOTA_RECEIPT_TARGET_MISSING.String():
+			return &biz.QuotaWritebackReview{Reason: reason}
+		}
 	}
 	return errors.Join(tokenErr, sessionErr)
 }

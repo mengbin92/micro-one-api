@@ -40,7 +40,7 @@ type Repository struct {
 	systemOptions       map[string]string
 	identityLock        sync.RWMutex
 	publicRequests      map[string]publicRequestCount
-	quotaReceipts       map[int64]map[string]int64
+	quotaReceipts       map[quotaReceiptKey]tokenQuotaDedupeModel
 }
 
 type userModel struct {
@@ -573,15 +573,29 @@ func (r *Repository) ConsumeTokenQuota(ctx context.Context, userID, tokenID, amo
 	return remaining, err
 }
 
+type quotaReceiptKey struct {
+	userID, tokenID int64
+	reservationID   string
+}
+
+func (receipt tokenQuotaDedupeModel) replay(amount int64) (int64, error) {
+	if receipt.Amount != amount {
+		return 0, biz.ErrQuotaReceiptConflict
+	}
+	return receipt.Remaining, nil
+}
+
 func (r *Repository) consumeTokenQuotaMemory(userID, tokenID, amount int64, reservationID string) (int64, bool, error) {
 	r.identityLock.Lock()
 	defer r.identityLock.Unlock()
+	key := quotaReceiptKey{userID, tokenID, reservationID}
+	if receipt, ok := r.quotaReceipts[key]; ok {
+		remaining, err := receipt.replay(amount)
+		return remaining, false, err
+	}
 	for _, token := range r.tokensByHash {
 		if token.ID != tokenID || token.UserID != userID {
 			continue
-		}
-		if remaining, ok := r.quotaReceipts[tokenID][reservationID]; ok {
-			return remaining, false, nil
 		}
 		remaining := int64(-1)
 		if !token.UnlimitedQuota {
@@ -595,12 +609,9 @@ func (r *Repository) consumeTokenQuotaMemory(userID, tokenID, amount int64, rese
 		}
 		if reservationID != "" {
 			if r.quotaReceipts == nil {
-				r.quotaReceipts = make(map[int64]map[string]int64)
+				r.quotaReceipts = make(map[quotaReceiptKey]tokenQuotaDedupeModel)
 			}
-			if r.quotaReceipts[tokenID] == nil {
-				r.quotaReceipts[tokenID] = make(map[string]int64)
-			}
-			r.quotaReceipts[tokenID][reservationID] = remaining
+			r.quotaReceipts[key] = tokenQuotaDedupeModel{Amount: amount, Remaining: remaining}
 		}
 		return remaining, true, nil
 	}
@@ -624,22 +635,25 @@ func (r *Repository) ConsumeTokenQuotaWithDedupe(ctx context.Context, userID, to
 		// Serialize all settlements and quota-mode edits on this token before
 		// checking the reservation, including its first unlimited settlement.
 		var token tokenModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", tokenID, userID).First(&token).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return biz.ErrTokenNotFound
-			}
-			return err
+		tokenErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", tokenID, userID).First(&token).Error
+		if tokenErr != nil && !errors.Is(tokenErr, gorm.ErrRecordNotFound) {
+			return tokenErr
 		}
+		// An immutable receipt can outlive its token if the delivery ACK was lost.
 		var existing tokenQuotaDedupeModel
 		findErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("reservation_id = ? AND user_id = ? AND token_id = ?", reservationID, userID, tokenID).
 			First(&existing).Error
 		if findErr == nil {
-			remaining = existing.Remaining
-			return nil
+			var replayErr error
+			remaining, replayErr = existing.replay(amount)
+			return replayErr
 		}
 		if !errors.Is(findErr, gorm.ErrRecordNotFound) {
 			return findErr
+		}
+		if tokenErr != nil {
+			return biz.ErrTokenNotFound
 		}
 		remaining = -1
 		if token.UnlimitedQuota == 0 {
@@ -671,7 +685,6 @@ func (r *Repository) DeleteToken(ctx context.Context, userID, tokenID int64) err
 	for key, token := range r.tokensByHash {
 		if token.ID == tokenID && token.UserID == userID {
 			delete(r.tokensByHash, key)
-			delete(r.quotaReceipts, tokenID)
 			return nil
 		}
 	}

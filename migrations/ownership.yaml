@@ -97,6 +97,7 @@ services:
   billing:
     - 144_add_billing_service_tier
     - 146_add_billing_long_context
+    - 157_add_quota_writeback_review
     - 156_align_subscription_usage_precision
     - 155_create_billing_quota_writebacks
     - 154_add_settlement_claim_id

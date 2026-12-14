@@ -435,6 +435,14 @@ func (s *IdentityService) ConsumeTokenQuota(ctx context.Context, req *identityv1
 	}
 	remaining, err := s.uc.ConsumeTokenQuotaWithDedupe(ctx, req.UserId, req.TokenId, req.Amount, req.ReservationId)
 	if err != nil {
+		if req.ReservationId != "" {
+			if stderrors.Is(err, biz.ErrTokenNotFound) {
+				return nil, biz.ErrQuotaTargetMissing
+			}
+			if stderrors.Is(err, biz.ErrQuotaReceiptConflict) {
+				return nil, err
+			}
+		}
 		applogger.Log.Warn("ConsumeTokenQuota failed", zap.Error(err))
 		return &identityv1.ConsumeTokenQuotaReply{
 			Success: false,

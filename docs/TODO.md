@@ -1,10 +1,15 @@
 # 项目 TODO
 
-> 最后核对为 2026-12-01（北京时间）。
+> 最后核对为 2026-12-14（北京时间）。
 >
 > **当前执行入口**为 [计价核验、备份恢复与真实用户验收](./design/next-stage-plan-2026-11-08.md)。
 >
-> **发布基线**为 [v0.49.3](./releases/release-v0.49.3.md)。生产最近一次部署为 12 月 1 日的 v0.49.2，升级了 Identity、Relay 及 Web，并应用 Identity 153。 [部署验证](./releases/release-v0.49.2.md#验证)
+> **发布基线**为 [v0.50.0](./releases/release-v0.50.0.md)。该版本的部署记录见[发布验证](./releases/release-v0.50.0.md#验证)。
+
+## 第二轮代码评审
+
+- [x] 已完成 R01–R07 本地修复与独立验收。[结算、租约、用量和回写](./design/llm-billing-explained.md)、[会话准入](./design/subscription-account-quota-follow-up.md)、[订阅分摊](./design/subscription-priority-deduction-design.md)、[充值重试](./design/current-architecture.md)已同步。三库计算与迁移、桌面及移动模拟支付已通过。
+- [ ] 发布及线上验证。先应用 Billing 迁移 156、157，再升级 Billing、Identity、Relay 与前端。核对冲突拒绝、失效预扣、订阅分摊及回写待核对记录。历史金额调整需另行核实和授权。
 
 ## 当前阶段待办
 

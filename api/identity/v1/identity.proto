@@ -39,6 +39,9 @@ service IdentityService {
   rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
   rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
   rpc SetUserRole(SetUserRoleRequest) returns (SetUserRoleResponse);
+  // Replays match (reservation_id, user_id, token_id, amount), including
+  // after token deletion. A mismatched amount returns QUOTA_RECEIPT_AMOUNT_CONFLICT.
+  // Missing token with no matching receipt returns QUOTA_RECEIPT_TARGET_MISSING.
   rpc ConsumeTokenQuota(ConsumeTokenQuotaRequest) returns (ConsumeTokenQuotaReply);
 }
 

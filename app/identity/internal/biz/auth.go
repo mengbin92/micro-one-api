@@ -52,6 +52,8 @@ var (
 	ErrTokenExpired         = errors.New("token expired")
 	ErrTokenExhausted       = errors.New("token exhausted")
 	ErrTokenQuotaInvalid    = errors.New("token quota must be positive for a limited key")
+	ErrQuotaReceiptConflict = kerrors.Conflict(identityv1.QuotaReceiptErrorReason_QUOTA_RECEIPT_AMOUNT_CONFLICT.String(), "quota receipt amount conflicts with original")
+	ErrQuotaTargetMissing   = kerrors.NotFound(identityv1.QuotaReceiptErrorReason_QUOTA_RECEIPT_TARGET_MISSING.String(), "quota target not found")
 	ErrTokenDisabled        = errors.New("token disabled")
 	ErrTokenInUse           = errors.New("cannot delete current session token")
 	ErrUserDisabled         = errors.New("user disabled")

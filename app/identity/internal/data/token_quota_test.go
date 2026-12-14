@@ -166,3 +166,38 @@ func TestTokenQuotaReplayAfterLimitChange(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotaReceiptAfterTokenDeletion(t *testing.T) {
+	for _, storage := range []string{"sqlite", "memory"} {
+		t.Run(storage, func(t *testing.T) {
+			ctx := t.Context()
+			repo := NewMemoryRepositoryForTest()
+			if storage == "sqlite" {
+				repo = newTokenHashTestRepo(t)
+				require.NoError(t, repo.db.AutoMigrate(&tokenQuotaDedupeModel{}))
+			}
+			key := &biz.Token{UserID: 7, Name: "fixture", KeyHash: biz.HashTokenKey("fixture"), RemainQuota: 100, Status: biz.TokenStatusEnabled}
+			require.NoError(t, repo.CreateToken(ctx, key))
+			apply := func(amount int64) (int64, bool, error) {
+				return repo.ConsumeTokenQuotaWithDedupe(ctx, 7, key.ID, amount, "r")
+			}
+			balance, applied, err := apply(10)
+			require.NoError(t, err)
+			require.True(t, applied)
+			require.EqualValues(t, 90, balance)
+			_, _, err = apply(20)
+			require.ErrorIs(t, err, biz.ErrQuotaReceiptConflict)
+			require.NoError(t, repo.DeleteToken(ctx, 7, key.ID))
+			balance, applied, err = apply(10)
+			require.NoError(t, err)
+			require.False(t, applied)
+			require.EqualValues(t, 90, balance)
+			_, _, err = apply(20)
+			require.ErrorIs(t, err, biz.ErrQuotaReceiptConflict)
+			_, _, err = repo.ConsumeTokenQuotaWithDedupe(ctx, 8, key.ID, 10, "r")
+			require.ErrorIs(t, err, biz.ErrTokenNotFound)
+			_, _, err = repo.ConsumeTokenQuotaWithDedupe(ctx, 7, key.ID, 10, "another")
+			require.ErrorIs(t, err, biz.ErrTokenNotFound)
+		})
+	}
+}
