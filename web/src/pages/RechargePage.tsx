@@ -1,8 +1,9 @@
 import { safePaymentURL, safeWechatPaymentURL } from '@/lib/payment-url';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, CreditCard, Loader2, ShieldCheck, WalletCards } from 'lucide-react';
 import { toast } from 'sonner';
+import { isAxiosError } from 'axios';
 import { PurchasablePlansSection } from '@/components/PurchasablePlansSection';
 import { Button } from '@/components/ui/button';
 import { apiClient } from '@/lib/api';
@@ -14,8 +15,6 @@ import { accountDashboardQueryOptions } from '@/lib/account-queries';
 import { WechatPaymentCode } from '@/components/WechatPaymentCode';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
-const DEFAULT_RECHARGE_AMOUNT_MULTIPLIER = 10;
-const RATE = rechargeAmountMultiplier();
 const PRESET_AMOUNTS = [2, 10, 20, 50, 100];
 
 interface PaymentOrder {
@@ -41,7 +40,15 @@ interface CreatePaymentResponse {
 interface PaymentMutationVariables {
   paymentWindow: Window | null;
   channel: string;
-  amount: number;
+  amount: string;
+  quoteVersion: string;
+}
+
+interface RechargeQuote {
+  money_cents: number;
+  wallet_amount: number;
+  multiplier: number;
+  version: string;
 }
 
 function formatCny(value: number) {
@@ -56,22 +63,25 @@ function amountUnitsToUsd(value?: number) {
   return amountUnitsToCurrencyUnits(value);
 }
 
-function rechargeAmountMultiplier() {
-  const parsed = Number(import.meta.env.VITE_RECHARGE_AMOUNT_MULTIPLIER ?? DEFAULT_RECHARGE_AMOUNT_MULTIPLIER);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_RECHARGE_AMOUNT_MULTIPLIER;
-}
-
-function normalizeAmount(value: string) {
-  const parsed = Number.parseFloat(value);
-  if (!Number.isFinite(parsed)) return 0;
-  return Math.round(parsed * 100) / 100;
-}
-
 export function RechargePage() {
   const queryClient = useQueryClient();
   const [amountInput, setAmountInput] = useState('20');
-  const amount = normalizeAmount(amountInput);
-  const receiveAmount = useMemo(() => amount * RATE, [amount]);
+  const amountText = amountInput.trim();
+  const validAmount = /^[0-9]{1,7}(\.[0-9]{1,2})?$/.test(amountText) && Number(amountText) > 0 && Number(amountText) <= 1_000_000;
+  const quote = useQuery({
+    queryKey: ['recharge-quote', amountText],
+    enabled: validAmount,
+    refetchOnWindowFocus: false,
+    retry: false,
+    meta: { protected: true },
+    queryFn: async ({ signal }) => {
+      const res = await apiClient.get('/user/pay', { params: { amount: amountText }, signal });
+      return unwrapApiData<RechargeQuote>(res.data);
+    },
+  });
+  const payAmount = quote.data ? formatCny(quote.data.money_cents / 100) : '—';
+  const receiveAmount = quote.data ? formatUsd(amountUnitsToUsd(quote.data.wallet_amount)) : '—';
+  const rateText = quote.data ? `1 CNY = ${quote.data.multiplier} USD` : '—';
 
   const { data: dashboard } = useQuery(accountDashboardQueryOptions);
   const [selectedChannel, setSelectedChannel] = useState('');
@@ -111,6 +121,7 @@ export function RechargePage() {
       const res = await apiClient.post('/user/pay', {
         amount: variables.amount,
         payment_method: variables.channel,
+        quote_version: variables.quoteVersion,
       }, { headers: { 'Idempotency-Key': attempt.current.key } });
       return unwrapApiData<CreatePaymentResponse>(res.data, t("创建支付订单失败"));
     },
@@ -142,21 +153,27 @@ export function RechargePage() {
       }
       window.open(url, '_blank', 'noopener,noreferrer');
     },
-    onError: (_error, variables) => {
+    onError: (error, variables) => {
       variables.paymentWindow?.close();
+      if (isAxiosError(error) && error.response?.status === 409) {
+        attempt.current = null;
+        void queryClient.invalidateQueries({ queryKey: ['recharge-quote', variables.amount] });
+        toast.info(t('报价已更新，请核对到账金额后重新确认'));
+      }
     },
   });
 
-  const canSubmit = amount > 0 && amount <= 1_000_000 && Boolean(channel) && !channelsQuery.isError && !createPayment.isPending;
+  const canSubmit = validAmount && Boolean(quote.data?.version) && !quote.isFetching && !quote.isError && Boolean(channel) && !channelsQuery.isError && !createPayment.isPending;
 
   const handleCreatePayment = () => {
+    if (!canSubmit || !quote.data) return;
     const paymentWindow = channel === 'wechat' ? null : window.open('about:blank', '_blank');
     if (paymentWindow) {
       paymentWindow.opener = null;
       paymentWindow.document.title = t("正在前往支付");
       paymentWindow.document.body.textContent = t("正在创建支付订单，请稍候...");
     }
-    createPayment.mutate({ paymentWindow, channel, amount });
+    createPayment.mutate({ paymentWindow, channel, amount: amountText, quoteVersion: quote.data.version });
   };
 
   return (
@@ -164,14 +181,14 @@ export function RechargePage() {
       <section className="overflow-hidden border-y border-border bg-card md:rounded-lg md:border">
         <div className="grid min-h-28 grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1.1fr]">
           <div className="flex flex-col justify-center px-6 py-5 text-center md:text-left">
-            <div className="text-2xl font-semibold text-primary sm:text-3xl">1 CNY = {RATE} USD</div>
+            <div className="text-2xl font-semibold text-primary sm:text-3xl">{rateText}</div>
             <div className="mt-2 text-sm text-muted-foreground">{t("固定充值倍率")}</div>
           </div>
           <div className="hidden items-center px-4 text-muted-foreground md:flex">
             <ChevronRight className="size-8" />
           </div>
           <div className="flex flex-col justify-center border-t border-border px-6 py-5 text-center md:border-l md:border-t-0">
-            <div className="text-3xl font-semibold text-foreground">{formatCny(amount)}</div>
+            <div className="text-3xl font-semibold text-foreground">{payAmount}</div>
             <div className="mt-2 text-sm text-muted-foreground">{t("您将支付")}</div>
           </div>
           <div className="hidden items-center px-4 text-muted-foreground md:flex">
@@ -179,11 +196,13 @@ export function RechargePage() {
           </div>
           <div className="flex flex-col justify-center bg-accent px-6 py-5 text-center text-accent-foreground md:text-left">
             <div>
-              <div className="text-3xl font-semibold">{formatUsd(receiveAmount)}</div>
+              <div className="text-3xl font-semibold">{receiveAmount}</div>
               <div className="mt-2 text-sm">{t("充值成功后到账")}</div>
             </div>
           </div>
         </div>
+        {amountText && !validAmount && <p role="alert">{t('请输入 0.01 至 1000000 元，最多两位小数')}</p>}
+        {quote.isError && <p role="alert">{t('充值报价暂不可用')}</p>}
       </section>
 
       <section className="border-b border-border p-5">
@@ -196,7 +215,7 @@ export function RechargePage() {
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {PRESET_AMOUNTS.map((preset) => {
-            const selected = amount === preset;
+            const selected = Number(amountText) === preset;
             return (
               <button
                 key={preset}
@@ -211,8 +230,6 @@ export function RechargePage() {
                 )}
               >
                 <span className="text-2xl font-semibold">¥{preset}</span>
-                <span className="mt-2 text-sm text-muted-foreground">{t("得")}{formatUsd(preset * RATE)}
-                </span>
                 {selected && (
                   <span className="absolute right-4 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full bg-primary text-primary-foreground">
                     <Check className="size-5" />
@@ -264,16 +281,16 @@ export function RechargePage() {
         <div className="grid gap-4 md:grid-cols-[1fr_auto_1fr_auto] md:items-center">
           <div>
             <div className="text-sm text-muted-foreground">{t("充值金额（您将支付）")}</div>
-            <div className="mt-3 text-2xl font-semibold text-foreground">{formatCny(amount)}</div>
+            <div className="mt-3 text-2xl font-semibold text-foreground">{payAmount}</div>
           </div>
           <ChevronRight className="hidden size-8 text-muted-foreground md:block" />
           <div>
             <div className="text-sm text-muted-foreground">{t("到账金额（充值成功后得到到账）")}</div>
-            <div className="mt-3 text-2xl font-semibold text-primary">{formatUsd(receiveAmount)}</div>
+            <div className="mt-3 text-2xl font-semibold text-primary">{receiveAmount}</div>
           </div>
           <div className="text-left md:text-right">
             <div className="text-sm text-muted-foreground">{t("充值倍率")}</div>
-            <div className="mt-3 text-lg font-semibold text-foreground">1 CNY = {RATE} USD</div>
+            <div className="mt-3 text-lg font-semibold text-foreground">{rateText}</div>
           </div>
         </div>
       </section>
@@ -290,7 +307,7 @@ export function RechargePage() {
           onClick={handleCreatePayment}
           className="h-14 w-full rounded-lg text-base font-semibold shadow-surface-md"
         >
-          {createPayment.isPending ? <Loader2 className="size-5 animate-spin" /> : <ShieldCheck className="size-5" />}{t("确认支付")}{formatCny(amount)}
+          {createPayment.isPending ? <Loader2 className="size-5 animate-spin" /> : <ShieldCheck className="size-5" />}{t("确认支付")}{payAmount}
         </Button>
       </div>
 

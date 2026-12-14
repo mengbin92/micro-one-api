@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
+
 	"testing"
 
 	"micro-one-api/app/channel/internal/biz"
@@ -263,5 +265,30 @@ func requireNoError(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestModelBackfillCoversTailAndBoundsProbes(t *testing.T) {
+	var probes, inflight, peak atomic.Int64
+	var pages []int32
+	backfillExistingModels(context.Background(), "test", func(_ context.Context, page int32) ([]int64, int64, error) {
+		pages = append(pages, page)
+		if page == 1 {
+			ids := make([]int64, backfillPageSize)
+			for i := range ids {
+				ids[i] = int64(i + 1)
+			}
+			return ids, 1001, nil
+		}
+		return []int64{1000, 1001}, 1001, nil
+	}, func(id int64) int64 { return id }, func(_ context.Context, _ int64) {
+		active := inflight.Add(1)
+		for previous := peak.Load(); active > previous && !peak.CompareAndSwap(previous, active); previous = peak.Load() {
+		}
+		probes.Add(1)
+		inflight.Add(-1)
+	})
+	if probes.Load() != 1001 || len(pages) != 2 || peak.Load() > backfillProbeConcurrency {
+		t.Fatalf("pages=%v probes=%d max_concurrency=%d", pages, probes.Load(), peak.Load())
 	}
 }

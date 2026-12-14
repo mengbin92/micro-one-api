@@ -292,10 +292,9 @@ func (uc *PaymentUsecase) CreateOrder(ctx context.Context, req CreatePaymentOrde
 
 	keyed := subscriptionbiz.EntitlementsEnabled() && req.AssetType == PaymentAssetTypeSubscription
 	tradeNo := generatePaymentTradeNo(req.UserID)
-	wechat := req.Channel == PaymentChannelWechat
-	if wechat {
-		sum := sha256.Sum256([]byte(req.UserID + ":" + req.RequestID))
-		tradeNo = fmt.Sprintf("W%x", sum[:15])
+	keyedRecharge := req.AssetType == PaymentAssetTypeBalance && req.RequestID != ""
+	if keyedRecharge {
+		tradeNo = subscriptionbiz.RechargeOrderTradeNo(req.UserID, req.Channel, req.RequestID)
 	}
 	if keyed {
 		if req.RequestID == "" || len(req.RequestID) > 128 || req.PlanID <= 0 || uc.snapshotter == nil {
@@ -304,7 +303,7 @@ func (uc *PaymentUsecase) CreateOrder(ctx context.Context, req CreatePaymentOrde
 		sum := sha256.Sum256([]byte(req.UserID + ":" + req.RequestID))
 		tradeNo = fmt.Sprintf("S%x", sum[:20])
 	}
-	if keyed || wechat {
+	if keyed || keyedRecharge {
 		existing, err := uc.repo.GetOrderByTradeNo(ctx, tradeNo)
 		if err != nil {
 			return nil, err
@@ -669,6 +668,9 @@ func validateCreatePaymentOrderRequest(req CreatePaymentOrderRequest) error {
 	if req.AssetType != PaymentAssetTypeBalance && req.AssetType != PaymentAssetTypeSubscription {
 		return fmt.Errorf("unsupported payment asset type %q", req.AssetType)
 	}
+	if req.AssetType == PaymentAssetTypeBalance && len(req.RequestID) > 128 {
+		return fmt.Errorf("payment request_id exceeds 128 characters")
+	}
 	if req.AssetAmount <= 0 {
 		return errors.New("asset_amount must be positive")
 	}
@@ -783,7 +785,7 @@ func (p *routedPaymentProvider) QueryOrder(ctx context.Context, order *PaymentOr
 }
 
 func matchPaymentOrder(order *PaymentOrder, req CreatePaymentOrderRequest) (*PaymentOrder, error) {
-	if req.Channel == PaymentChannelWechat && (order.MoneyCents != req.MoneyCents || order.AssetAmount != req.AssetAmount || order.Currency != firstNonEmptyString(req.Currency, "CNY")) {
+	if req.AssetType == PaymentAssetTypeBalance && (order.MoneyCents != req.MoneyCents || order.AssetAmount != req.AssetAmount || order.Currency != firstNonEmptyString(req.Currency, "CNY")) {
 		return nil, ErrRoutingContextConflict
 	}
 	if order.UserID != req.UserID || order.PlanID != req.PlanID || order.Channel != req.Channel || order.AssetType != req.AssetType {

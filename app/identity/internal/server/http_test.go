@@ -1254,8 +1254,8 @@ func TestIdentityHTTPOnlinePaymentCompatibilityRoutesAreDisabled(t *testing.T) {
 		path string
 		body string
 	}{
-		{"/api/user/amount", `{"amount":10,"payment_method":"alipay"}`},
-		{"/api/user/pay", `{"amount":10,"payment_method":"alipay"}`},
+		{"/api/user/amount", `{"amount":10,"payment_method":"alipay","quote_version":"` + rechargeQuoteVersion(1000, 1000000) + `"}`},
+		{"/api/user/pay", `{"amount":10,"payment_method":"alipay","quote_version":"` + rechargeQuoteVersion(1000, 1000000) + `"}`},
 	} {
 		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer "+authToken)
@@ -1295,7 +1295,6 @@ func TestIdentityHTTPCreatePaymentOrderUsesRechargeMultiplier(t *testing.T) {
 		{"3", "10", 1000, 300000},
 		{"NaN", "10", 1000, 1000000},
 		{"+Inf", "10", 1000, 1000000},
-		{"10", "1.001", 100, 100000},
 		{"1.00185", "1", 100, 10019},
 	} {
 		t.Run(tc.rate, func(t *testing.T) {
@@ -1306,7 +1305,7 @@ func TestIdentityHTTPCreatePaymentOrderUsesRechargeMultiplier(t *testing.T) {
 			billingClient := &identityHTTPBillingClient{}
 			srv := NewHTTPServer(":0", uc, nil, billingClient)
 
-			req := httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(`{"amount":`+tc.input+`,"payment_method":"alipay"}`))
+			req := httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(`{"amount":`+tc.input+`,"payment_method":"alipay","quote_version":"`+rechargeQuoteVersion(tc.moneyCents, tc.amount)+`"}`))
 			req.Header.Set("Authorization", "Bearer "+authToken)
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, req)

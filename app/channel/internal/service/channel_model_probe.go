@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"micro-one-api/pkg/jsonx"
 
 	"micro-one-api/app/channel/internal/biz"
@@ -61,20 +62,23 @@ func (s *ChannelModelProbeService) ProbeChannelAsync(channelID int64) {
 	if s == nil || s.uc == nil || channelID <= 0 || !s.markPending(channelID) {
 		return
 	}
-	go func() {
-		defer s.unmarkPending(channelID)
-		storedCtx, storedCancel := context.WithTimeout(context.Background(), channelModelProbeTimeout)
-		if err := s.syncStoredModelsForChannel(storedCtx, channelID); err != nil {
-			slog.Error("stored channel model synchronization failed", "channel_id", channelID, "error", err)
-		}
-		storedCancel()
+	go s.probeChannel(context.Background(), channelID)
+}
 
-		probeCtx, probeCancel := context.WithTimeout(context.Background(), channelModelProbeTimeout)
-		defer probeCancel()
-		if err := s.syncModelsForChannel(probeCtx, channelID); err != nil {
-			slog.Error("channel model discovery failed", "channel_id", channelID, "error", err)
-		}
-	}()
+func (s *ChannelModelProbeService) probeChannel(ctx context.Context, channelID int64) {
+	defer s.unmarkPending(channelID)
+	defer recoverBackfillProbe(channelID)
+	storedCtx, storedCancel := context.WithTimeout(ctx, channelModelProbeTimeout)
+	if err := s.syncStoredModelsForChannel(storedCtx, channelID); err != nil {
+		slog.Error("stored channel model synchronization failed", "channel_id", channelID, "error", err)
+	}
+	storedCancel()
+
+	probeCtx, probeCancel := context.WithTimeout(ctx, channelModelProbeTimeout)
+	defer probeCancel()
+	if err := s.syncModelsForChannel(probeCtx, channelID); err != nil {
+		slog.Error("channel model discovery failed", "channel_id", channelID, "error", err)
+	}
 }
 
 func (s *ChannelModelProbeService) syncStoredModelsForChannel(ctx context.Context, channelID int64) error {
@@ -91,22 +95,71 @@ func (s *ChannelModelProbeService) syncStoredModelsForChannel(ctx context.Contex
 	return s.syncRegistryModels(ctx, channel, channel.Models)
 }
 
-// SyncExistingChannels replays discovery for channels that predate the model
-// registry integration. Each probe is independently bounded and de-duplicated
-// by ProbeChannelAsync, so a slow provider cannot block service startup.
+const backfillPageSize int32 = 1000
+const backfillProbeConcurrency = 8
+
+// SyncExistingChannels scans enabled channels and waits for each page's probes.
 func (s *ChannelModelProbeService) SyncExistingChannels(ctx context.Context) {
 	if s == nil || s.uc == nil {
 		return
 	}
-	channels, _, err := s.uc.ListChannels(ctx, 1, 1000, "", "", biz.ChannelStatusEnabled, 0)
-	if err != nil {
-		slog.Error("list existing channels for model discovery", "error", err)
-		return
-	}
-	for _, channel := range channels {
-		if channel != nil {
-			s.ProbeChannelAsync(channel.ID)
+	backfillExistingModels(ctx, "channel", func(ctx context.Context, page int32) ([]*biz.Channel, int64, error) {
+		return s.uc.ListChannels(ctx, page, backfillPageSize, "", "", biz.ChannelStatusEnabled, 0)
+	}, func(ch *biz.Channel) int64 {
+		if ch == nil {
+			return 0
 		}
+		return ch.ID
+	}, func(ctx context.Context, id int64) {
+		if s.markPending(id) {
+			s.probeChannel(ctx, id)
+		}
+	})
+}
+
+func backfillExistingModels[T any](ctx context.Context, source string,
+	list func(context.Context, int32) ([]T, int64, error),
+	id func(T) int64, probe func(context.Context, int64),
+) {
+	seen := map[int64]struct{}{}
+	for page := int32(1); ctx.Err() == nil; page++ {
+		rows, total, err := list(ctx, page)
+		if err != nil {
+			slog.Error("list existing sources for model discovery", "source", source, "page", page, "error", err)
+			return
+		}
+		var group errgroup.Group
+		group.SetLimit(backfillProbeConcurrency)
+		for _, row := range rows {
+			if ctx.Err() != nil {
+				break
+			}
+			sourceID := id(row)
+			if sourceID <= 0 {
+				continue
+			}
+			if _, duplicate := seen[sourceID]; duplicate {
+				continue
+			}
+			seen[sourceID] = struct{}{}
+			group.Go(func() error {
+				defer recoverBackfillProbe(sourceID)
+				if ctx.Err() == nil {
+					probe(ctx, sourceID)
+				}
+				return nil
+			})
+		}
+		_ = group.Wait()
+		if len(rows) == 0 || int64(page)*int64(backfillPageSize) >= total {
+			return
+		}
+	}
+}
+
+func recoverBackfillProbe(id int64) {
+	if value := recover(); value != nil {
+		slog.Error("model discovery panic", "source_id", id, "panic", value)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"sort"
@@ -149,27 +150,24 @@ func (s *CodexModelProbeService) SyncExistingCodexAccounts(ctx context.Context, 
 		codingPlanProbePlatformKimi,
 	}
 	for _, platform := range platforms {
-		accounts, _, err := lister.ListSubscriptionAccounts(ctx, 1, 1000, "", "", 0, platform)
-		if err != nil {
-			continue
-		}
-		for _, account := range accounts {
-			if account == nil {
-				continue
+		backfillExistingModels(ctx, platform, func(ctx context.Context, page int32) ([]*biz.SubscriptionAccount, int64, error) {
+			return lister.ListSubscriptionAccounts(ctx, page, backfillPageSize, "", "", 0, platform)
+		}, func(account *biz.SubscriptionAccount) int64 {
+			if account == nil || strings.ToLower(strings.TrimSpace(account.Platform)) != platform {
+				return 0
 			}
-			if strings.ToLower(strings.TrimSpace(account.Platform)) != platform {
-				continue
+			return account.ID
+		}, func(ctx context.Context, id int64) {
+			if !s.markPending(id) {
+				return
 			}
-			if !s.markPending(account.ID) {
-				continue
+			defer s.unmarkPending(id)
+			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if err := s.syncModelsForAccount(probeCtx, id); err != nil {
+				slog.Error("subscription account model discovery failed", "account_id", id, "error", err)
 			}
-			go func(accountID int64) {
-				defer s.unmarkPending(accountID)
-				probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				defer cancel()
-				_ = s.syncModelsForAccount(probeCtx, accountID)
-			}(account.ID)
-		}
+		})
 	}
 }
 

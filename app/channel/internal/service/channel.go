@@ -457,10 +457,20 @@ func (s *ChannelService) ListChannels(ctx context.Context, req *channelv1.ListCh
 	for i, ch := range channels {
 		result[i] = toChannelSummary(ch)
 	}
-	return &channelv1.ListChannelsResponse{
-		Channels: result,
-		Total:    total,
-	}, nil
+	reply := &channelv1.ListChannelsResponse{Channels: result, Total: total}
+	if req.GetIncludeAggregate() {
+		aggregate, err := s.uc.AggregateChannels(ctx, req.Keyword, req.Group, req.Status, req.Type)
+		if err != nil {
+			if authz.IsAuthorizationError(err) {
+				return nil, err
+			}
+			return nil, errors.MapChannelError(err)
+		}
+		reply.Aggregate = &channelv1.ChannelListAggregate{
+			Balance: aggregate.Balance, StaleBalanceChannels: aggregate.StaleBalanceChannels, ConfiguredModels: aggregate.ConfiguredModels,
+		}
+	}
+	return reply, nil
 }
 
 func (s *ChannelService) SelectSubscriptionAccount(ctx context.Context, req *channelv1.SelectSubscriptionAccountRequest) (*channelv1.SelectSubscriptionAccountReply, error) {

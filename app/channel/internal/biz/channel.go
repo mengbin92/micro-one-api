@@ -1144,6 +1144,48 @@ func (uc *ChannelUsecase) invalidateModelsListCache() {
 	}
 }
 
+type ChannelListAggregate struct {
+	Balance              float64
+	StaleBalanceChannels int64
+	ConfiguredModels     int64
+}
+
+func (uc *ChannelUsecase) AggregateChannels(ctx context.Context, keyword, group string, status, chType int32) (ChannelListAggregate, error) {
+	ctx, err := uc.authorize(ctx, "channel.channels.list", "channel.channel.list")
+	if err != nil {
+		return ChannelListAggregate{}, err
+	}
+	const pageSize = 250
+	staleBefore := time.Now().Add(-24 * time.Hour).Unix()
+	models := make(map[string]struct{})
+	var aggregate ChannelListAggregate
+	for page := int32(1); ; page++ {
+		if err := ctx.Err(); err != nil {
+			return ChannelListAggregate{}, err
+		}
+		channels, total, err := uc.repo.ListChannels(ctx, page, pageSize, keyword, group, status, chType)
+		if err != nil {
+			return ChannelListAggregate{}, err
+		}
+		for _, channel := range channels {
+			aggregate.Balance += channel.Balance
+			if channel.BalanceUpdatedTime < staleBefore {
+				aggregate.StaleBalanceChannels++
+			}
+			for _, model := range channel.Models {
+				if model = strings.TrimSpace(model); model != "" {
+					models[model] = struct{}{}
+				}
+			}
+		}
+		if len(channels) == 0 || int64(page)*pageSize >= total {
+			break
+		}
+	}
+	aggregate.ConfiguredModels = int64(len(models))
+	return aggregate, nil
+}
+
 func (uc *ChannelUsecase) ListChannels(ctx context.Context, page, pageSize int32, keyword, group string, status, chType int32) ([]*Channel, int64, error) {
 	var err error
 	ctx, err = uc.authorize(ctx, "channel.channels.list", "channel.channel.list")

@@ -280,17 +280,7 @@ function formatDate(value?: number | string) {
   return new Date(timestamp * 1000).toLocaleString(locale());
 }
 
-function modelCount(channels: AdminChannel[]) {
-  const models = new Set<string>();
-  channels.forEach((channel) => {
-    String(channel.models || '')
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean)
-      .forEach((model) => models.add(model));
-  });
-  return models.size;
-}
+
 
 function totalTokens(item: UsageAggregateItem) {
   return numberValue(item.prompt_tokens) + numberValue(item.completion_tokens) + numberValue(item.cache_read_tokens);
@@ -543,7 +533,6 @@ export function AdminOverviewPage() {
   const alerts = data?.alerts ?? [];
   const latestReconciliation = data?.latest_reconciliation;
   const quotaPerUnit = quotaPerUnitFromOptions(data?.pricing_options);
-  const configuredModels = totals.configured_models || modelCount(channels) || data?.model_catalog?.length || 0;
   const paymentAmountCents =
     data?.payment_summary?.recent_amount_cents ??
     data?.payment_summary?.recent_amount_money_cents ??
@@ -635,10 +624,10 @@ export function AdminOverviewPage() {
             </span>
           )}
           <span className="text-muted-foreground">
-            {t("渠道余额")} <span className="font-semibold text-foreground">{summaryValue("channels", `$${numberValue(totals.channel_balance).toFixed(2)}`)}</span>
+            {t("渠道余额")} <span className="font-semibold text-foreground">{summaryValue("channels", totals.channel_balance == null ? t("暂不可用") : `$${totals.channel_balance.toFixed(2)}`)}</span>
           </span>
           <span className="text-muted-foreground">
-            {t("可用模型")} <span className="font-semibold text-foreground">{summaryValue("channels", String(configuredModels))}</span>
+            {t("已配置模型")} <span className="font-semibold text-foreground">{summaryValue("channels", totals.configured_models == null ? t("暂不可用") : formatInteger(totals.configured_models))}</span>
           </span>
           <span className="text-muted-foreground">
             {summaryValue("reconciliation", latestReconciliation?.run_id ? t(`最近对账 #${latestReconciliation.run_id}`) : t("暂无对账记录"))}
@@ -696,9 +685,9 @@ export function AdminOverviewPage() {
           tone={numberValue(costAnalysis.gross_profit ?? totals.gross_profit) >= 0 ? 'green' : 'red'}
         />
         <StatCard
-          title={t("账务记录")}
+          title={t("最近 8 笔已支付订单")}
           value={summaryValue("payment_orders", formatMoneyCents(paymentAmountCents))}
-          detail={summaryValue("payment_orders", t(`${formatInteger(data?.payment_summary?.recent_order_count)} 条近期充值/兑换/退款`))}
+          detail={summaryValue("payment_orders", t(`${formatInteger(data?.payment_summary?.recent_order_count)} 笔已支付订单`))}
           icon={CreditCard}
         />
       </div>

@@ -14,7 +14,10 @@ const wechat = { channel: 'wechat', currency: 'CNY', asset_types: ['balance'] };
 
 describe('RechargePage payment methods', () => {
   beforeEach(() => {
-    server.use(http.get('/api/user/dashboard', () => HttpResponse.json({ success: true, data: { balance: 0 } })));
+    server.use(
+      http.get('/api/user/dashboard', () => HttpResponse.json({ success: true, data: { balance: 0 } })),
+      http.get('/api/user/pay', () => HttpResponse.json({ success: true, data: { money_cents: 2000, wallet_amount: 1600000, multiplier: 8, version: 'quote-8' } })),
+    );
   });
 
   it.each(['empty', 'offline'])('disables payment when channels are %s', async mode => {
@@ -48,10 +51,11 @@ describe('RechargePage payment methods', () => {
     renderWithQuery(<RechargePage />);
     await screen.findByRole('button', { name: '微信支付' });
     expect(screen.queryByRole('button', { name: '支付宝' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: /确认支付/ })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /确认支付/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByTitle('微信支付二维码')).toBeInTheDocument();
-    expect(body).toEqual({ amount: 20, payment_method: 'wechat' });
+    expect(body).toEqual({ amount: '20', payment_method: 'wechat', quote_version: 'quote-8' });
     expect(idempotencyKey).toBeTruthy();
     expect(open).not.toHaveBeenCalled();
     await waitFor(() => expect(within(dialog).getByRole('button', { name: '刷新支付状态' })).toBeEnabled());
@@ -75,8 +79,10 @@ describe('RechargePage payment methods', () => {
     renderWithQuery(<RechargePage />);
     await screen.findByRole('button', { name: '微信支付' });
     const submit = screen.getByRole('button', { name: /确认支付/ });
+    await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await waitFor(() => expect(keys).toHaveLength(1));
+    await waitFor(() => expect(submit).toBeEnabled());
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await waitFor(() => expect(keys).toHaveLength(2));
@@ -97,11 +103,13 @@ describe('RechargePage payment methods', () => {
     );
     renderWithQuery(<RechargePage />);
     await screen.findByRole('button', { name: '微信支付' });
+    await waitFor(() => expect(screen.getByRole('button', { name: /确认支付/ })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /确认支付/ }));
     let dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('下单结果暂未确认，请先刷新订单状态。再次尝试将复用本次订单。')).toBeInTheDocument();
     expect(within(dialog).queryByTitle('微信支付二维码')).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /确认支付/ })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /确认支付/ }));
     dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('UNCERTAIN-1', { exact: false })).toBeInTheDocument();
@@ -121,9 +129,11 @@ describe('RechargePage payment methods', () => {
     renderWithQuery(<RechargePage />);
     await screen.findByRole('button', {name:'微信支付'});
     const submit = screen.getByRole('button', {name:/确认支付/});
+    await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await waitFor(() => expect(submit).toBeEnabled());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await waitFor(() => expect(keys).toHaveLength(2));
     expect(keys[1]).toBe(keys[0]);
@@ -143,10 +153,12 @@ describe('RechargePage payment methods', () => {
     );
     renderWithQuery(<RechargePage />);
     await screen.findByRole('button', { name: '微信支付' });
+    await waitFor(() => expect(screen.getByRole('button', { name: /确认支付/ })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /确认支付/ }));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText(status === 'paid' ? '订单已支付' : '订单已关闭');
     await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /确认支付/ })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /确认支付/ }));
     await waitFor(() => expect(keys).toHaveLength(2));
     expect(keys[0]).toBeTruthy();
@@ -163,7 +175,9 @@ describe('RechargePage payment methods', () => {
       http.get('/api/user/payment/orders/PRIVATE-ORDER', () => HttpResponse.json({ success: true, data: { order: { status: 'pending', user_id: 'previous-account' } } })),
     );
     const view = renderWithQuery(<><RechargePage /><CaptureClient /></>);
-    await user.click(await screen.findByRole('button', { name: /确认支付/ }));
+    const submit = await screen.findByRole('button', { name: /确认支付/ });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
     const key = ['wechat-payment-order', 'PRIVATE-ORDER'];
     await waitFor(() => expect(client.getQueryData(key)).toMatchObject({ user_id: 'previous-account' }));
     view.unmount();
@@ -189,7 +203,9 @@ describe('RechargePage payment methods', () => {
     );
     const view = renderWithQuery(<RechargePage />);
     try {
-      await user.click(await screen.findByRole('button', { name: /确认支付/ }));
+      const submit = await screen.findByRole('button', { name: /确认支付/ });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
       await waitFor(() => expect(started).toHaveBeenCalledOnce());
       const lookupSignal = get.mock.calls.find(([path]) => path.endsWith('/PENDING-ORDER'))?.[1]?.signal;
       expect(lookupSignal).toBeDefined();

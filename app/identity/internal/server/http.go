@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -915,8 +917,41 @@ func handlePaymentChannels(w http.ResponseWriter, r *http.Request, uc *biz.Ident
 	writeJSON(w, http.StatusOK, apiResponse{Success: true, Data: resp})
 }
 
+type rechargeQuote struct {
+	MoneyCents   int64   `json:"money_cents"`
+	WalletAmount int64   `json:"wallet_amount"`
+	Multiplier   float64 `json:"multiplier"`
+	Version      string  `json:"version"`
+}
+
+var rechargeAmountPattern = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,2})?$`)
+
+func rechargeQuoteVersion(cents, amount int64) string {
+	input := strconv.FormatInt(cents, 10) + ":" + strconv.FormatInt(amount, 10)
+	sum := sha256.Sum256([]byte(input))
+	return hex.EncodeToString(sum[:])
+}
+
+func quoteRecharge(input string) (rechargeQuote, error) {
+	input = strings.TrimSpace(input)
+	if !rechargeAmountPattern.MatchString(input) {
+		return rechargeQuote{}, fmt.Errorf("amount must have at most two decimal places")
+	}
+	amount, err := decimal.NewFromString(input)
+	if err != nil || !amount.IsPositive() || amount.GreaterThan(decimal.NewFromInt(1_000_000)) {
+		return rechargeQuote{}, fmt.Errorf("amount must be between 0.01 and 1000000")
+	}
+	cents := amount.Mul(decimal.NewFromInt(100)).IntPart()
+	rate := subscriptionbiz.RechargeAmountMultiplier()
+	asset, err := subscriptionbiz.WalletAmountForMoneyCents(cents, rate)
+	if err != nil {
+		return rechargeQuote{}, fmt.Errorf("amount exceeds supported range")
+	}
+	return rechargeQuote{MoneyCents: cents, WalletAmount: asset, Multiplier: rate, Version: rechargeQuoteVersion(cents, asset)}, nil
+}
+
 func handleCreatePaymentOrder(w http.ResponseWriter, r *http.Request, uc *biz.IdentityUsecase, billingClient billingv1.BillingServiceClient) {
-	if r.Method != http.MethodPost {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, apiResponse{Success: false, Message: "method not allowed"})
 		return
 	}
@@ -929,20 +964,27 @@ func handleCreatePaymentOrder(w http.ResponseWriter, r *http.Request, uc *biz.Id
 		writeJSON(w, http.StatusServiceUnavailable, apiResponse{Success: false, Message: "billing service unavailable"})
 		return
 	}
+	if r.Method == http.MethodGet {
+		quote, err := quoteRecharge(r.URL.Query().Get("amount"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Success: false, Message: err.Error()})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, apiResponse{Success: true, Data: quote})
+		return
+	}
 	var req struct {
 		Amount        jsonx.Number `json:"amount"`
 		PaymentMethod string       `json:"payment_method"`
+		QuoteVersion  string       `json:"quote_version"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if len(req.Amount.String()) > 32 {
-		writeJSON(w, http.StatusOK, apiResponse{Success: false, Message: "amount exceeds supported precision"})
-		return
-	}
-	amount, amountErr := decimal.NewFromString(req.Amount.String())
-	if amountErr != nil || amount.Exponent() < -18 || amount.Exponent() > 6 || !amount.IsPositive() || amount.GreaterThan(decimal.NewFromInt(1_000_000)) {
-		writeJSON(w, http.StatusOK, apiResponse{Success: false, Message: "amount must be positive"})
+	quote, err := quoteRecharge(req.Amount.String())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiResponse{Success: false, Message: err.Error()})
 		return
 	}
 	if req.PaymentMethod == "" {
@@ -954,24 +996,41 @@ func handleCreatePaymentOrder(w http.ResponseWriter, r *http.Request, uc *biz.Id
 		writeJSON(w, http.StatusOK, apiResponse{Success: false, Message: "invalid payment_method"})
 		return
 	}
-	moneyCents := amount.Mul(decimal.NewFromInt(100)).Round(0).IntPart()
-	if moneyCents <= 0 {
-		writeJSON(w, http.StatusOK, apiResponse{Success: false, Message: "amount too small"})
+	user := strconv.FormatInt(snapshot.UserID, 10)
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(key) > 128 {
+		writeJSON(w, http.StatusBadRequest, apiResponse{Success: false, Message: "invalid idempotency key"})
 		return
 	}
-	assetAmount, err := subscriptionbiz.WalletAmountForMoneyCents(moneyCents, subscriptionbiz.RechargeAmountMultiplier())
-	if err != nil {
-		writeJSON(w, http.StatusOK, apiResponse{Success: false, Message: "amount exceeds supported range"})
-		return
+	cents, asset := quote.MoneyCents, quote.WalletAmount
+	if req.QuoteVersion != quote.Version {
+		// A lost order response can be replayed against its frozen amounts
+		// after a rate change, but a new order needs the current quote.
+		if key != "" && req.QuoteVersion != "" {
+			trade := subscriptionbiz.RechargeOrderTradeNo(user, req.PaymentMethod, key)
+			old, err := billingClient.GetPaymentOrderByTradeNo(billingSelfContext(r.Context()), &billingv1.GetPaymentOrderByTradeNoRequest{TradeNo: trade})
+			if err != nil {
+				if authz.IsAuthorizationError(err) {
+					authz.WriteHTTPError(w, err)
+				} else {
+					writeJSON(w, http.StatusServiceUnavailable, apiResponse{Success: false, Message: "payment order lookup unavailable"})
+				}
+				return
+			}
+			order := old.GetOrder()
+			if old.GetSuccess() && order.GetUserId() == user && order.GetChannel() == req.PaymentMethod && order.GetAssetType() == "balance" &&
+				order.GetMoneyCents() == cents && rechargeQuoteVersion(cents, order.GetAssetAmount()) == req.QuoteVersion {
+				asset = order.GetAssetAmount()
+			}
+		}
+		if rechargeQuoteVersion(cents, asset) != req.QuoteVersion {
+			writeJSON(w, http.StatusConflict, apiResponse{Success: false, Message: "recharge quote changed", Data: quote})
+			return
+		}
 	}
 	resp, err := billingClient.CreatePaymentOrder(billingSelfContext(r.Context()), &billingv1.CreatePaymentOrderRequest{
-		RequestId:   r.Header.Get("Idempotency-Key"),
-		UserId:      strconv.FormatInt(snapshot.UserID, 10),
-		Channel:     req.PaymentMethod,
-		AssetType:   "balance",
-		AssetAmount: assetAmount,
-		MoneyCents:  moneyCents,
-		Currency:    "CNY",
+		RequestId: key, UserId: user, Channel: req.PaymentMethod, AssetType: "balance",
+		AssetAmount: asset, MoneyCents: cents, Currency: "CNY",
 	})
 	if err != nil {
 		if authz.IsAuthorizationError(err) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	authz "micro-one-api/platform/authz"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
@@ -111,7 +112,6 @@ func newApp(
 	// /v1/models L1 cache immediately so admin edits converge without
 	// waiting for the 15s TTL.
 	modelUC.SetCacheInvalidator(uc)
-	svc.SyncExistingChannelModels(context.Background())
 	grpcSrv := server.NewGRPCServer(cfg.Server.Grpc.Addr, svc)
 	httpSrv := server.NewHTTPServerWithOAuthSessions(cfg.Server.Http.Addr, svc.Usecase(), data.NewOAuthSessionRepo(repo))
 
@@ -126,7 +126,6 @@ func newApp(
 		probe.SetAnthropicProber(service.NewAnthropicModelProbeService())
 		modelProbe = probe
 		eventBus.Subscribe(events.TopicChannelChanged, probe.HandleSubscriptionAccountEvent)
-		probe.SyncExistingCodexAccounts(context.Background(), repo)
 	}
 	var quotaProbe *service.CodingPlanQuotaProbeService
 	if probe := service.NewCodingPlanQuotaProbeService(repo, service.CodingPlanQuotaProbeConfig{
@@ -144,9 +143,25 @@ func newApp(
 	}
 	stopOpsAutomation := startAccountOpsAutomation(uc, repo, notifyConn, modelProbe, quotaProbe)
 
+	backfillCtx, cancelBackfill := context.WithCancel(context.Background())
+	var backfill sync.WaitGroup
+
 	opts := []kratos.Option{
 		kratos.Name("channel-service"),
 		kratos.Server(grpcSrv, httpSrv),
+		kratos.AfterStart(func(context.Context) error {
+			backfill.Go(func() {
+				svc.SyncExistingChannelModels(backfillCtx)
+				if modelProbe != nil {
+					modelProbe.SyncExistingCodexAccounts(backfillCtx, repo)
+				}
+			})
+			return nil
+		}),
+		kratos.BeforeStop(func(context.Context) error {
+			cancelBackfill()
+			return nil
+		}),
 	}
 	if reg.Registrar != nil {
 		opts = append(opts, kratos.Registrar(reg.Registrar))
@@ -154,6 +169,8 @@ func newApp(
 	app := kratos.New(opts...)
 
 	return app, func() {
+		cancelBackfill()
+		backfill.Wait()
 		_ = ownerAuth.Close()
 		closeOutbox()
 		if stopOpsAutomation != nil {

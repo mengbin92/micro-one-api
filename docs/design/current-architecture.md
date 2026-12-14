@@ -140,3 +140,18 @@ Monitor 经 Channel 获取来源并写回健康检查结果，受限上游探测
 Relay 横向扩展时，共享 Redis 状态用于协同限流、阻断和会话路由。正在运行的 SSE、WebSocket、连接池和本地留证队列仍归各实例。滚动更新需要考虑长连接排空和未投递证据，跨副本行为以多实例验证为准。 [Relay 装配](../../cmd/relay-gateway/wire.go) · [多副本验收手册](../runbooks/subscription-redis-multi-replica-runbook.md)
 
 截至基线日期，发布记录已有短期固定组 Key、跨时段冻结计价及 Billing 自然对账的生产证据。Executor 全量开关关闭，两枚 Token 在灰度，正式七天窗口缺同窗 legacy 对照。独立 usage 观察、Passkey 真实设备、Rerank 真实付费等验收范围以当前路线图登记为准。 [发布验收](../releases/release-v0.47.0.md#验证) · [Executor 观察](v0.23-executor-observation.md) · [当前路线图](next-stage-plan-2026-11-08.md)
+
+### 概览、充值报价和启动补录
+
+概览的渠道余额、余额待刷新数量和已配置模型数由 Channel 按当前授权
+和列表过滤条件全量汇总。列表保留五条样本。近期支付金额和笔数均取
+最近八笔已支付订单，空结果为零，渠道汇总未返回时显示暂不可用。
+
+登录后调用 `GET /api/user/pay?amount=20.00` 获取 `money_cents`、
+`wallet_amount`、`multiplier` 和 `version`。余额充值的 `POST /api/user/pay`
+及 `POST /api/user/amount` 接受最多两位小数的原始金额以及
+`quote_version`。报价变动会返回 HTTP 409 及当前报价，界面重新展示到账额，
+由用户再次确认。带同一个 `Idempotency-Key` 的重试沿用已受理订单的冻结金额。
+
+Channel 启动后依次扫描渠道和存量订阅账号。扫描覆盖全部分页，每页
+最多并行八项探测，整页处理结束后再翻页。停止服务时取消扫描。

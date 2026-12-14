@@ -300,11 +300,20 @@ message ListChannelsRequest {
   string group = 4;
   int32 status = 5;
   int32 type = 6;
+  // Aggregate every matching channel in the same authorized list scope.
+  bool include_aggregate = 7;
 }
 
 message ListChannelsResponse {
   repeated common.v1.ChannelSummary channels = 1;
   int64 total = 2;
+  ChannelListAggregate aggregate = 3;
+}
+
+message ChannelListAggregate {
+  double balance = 1;
+  int64 stale_balance_channels = 2;
+  int64 configured_models = 3;
 }
 
 message ListSubscriptionAccountsRequest {

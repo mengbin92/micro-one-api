@@ -988,29 +988,13 @@ func handleAdminSummary(w http.ResponseWriter, r *http.Request, svc *service.Adm
 	quotaUsed := int64(0)
 	upstreamCost := int64(0)
 	grossProfit := int64(0)
-	models := map[string]struct{}{}
 	requestCount = interfaceToInt64(stats["total"])
 	quotaUsed = interfaceToInt64(stats["total_amount"])
 	upstreamCost = interfaceToInt64(stats["upstream_cost"])
 	grossProfit = interfaceToInt64(stats["gross_profit"])
-	totalBalance := float64(0)
-	staleBalanceCount := 0
-	now := time.Now().Unix()
-	for _, channel := range channels.GetChannels() {
-		totalBalance += channel.GetBalance()
-		if channel.GetBalanceUpdatedTime() == 0 || now-channel.GetBalanceUpdatedTime() > 24*60*60 {
-			staleBalanceCount++
-		}
-		for model := range strings.SplitSeq(channel.GetModels(), ",") {
-			model = strings.TrimSpace(model)
-			if model != "" {
-				models[model] = struct{}{}
-			}
-		}
-	}
-	configuredModels := len(models)
-	if configuredModels == 0 {
-		configuredModels = len(oneAPIChannelModelCatalog())
+	var totalBalance, staleBalanceCount, configuredModels any
+	if aggregate := channels.GetAggregate(); aggregate != nil {
+		totalBalance, staleBalanceCount, configuredModels = aggregate.GetBalance(), aggregate.GetStaleBalanceChannels(), aggregate.GetConfiguredModels()
 	}
 
 	data := map[string]any{
@@ -1642,18 +1626,10 @@ func floatPtr(value float64) *float64 {
 func paymentSummaryFromOrders(resp *billingv1.ListPaymentOrdersResponse) map[string]any {
 	amount := int64(0)
 	total := int64(0)
-	if resp != nil {
-		allReturnedPaid := true
-		for _, order := range resp.GetOrders() {
-			if order.GetStatus() != "paid" {
-				allReturnedPaid = false
-				continue
-			}
+	for _, order := range resp.GetOrders() {
+		if order.GetStatus() == "paid" {
 			total++
 			amount += order.GetMoneyCents()
-		}
-		if allReturnedPaid {
-			total = resp.GetTotal()
 		}
 	}
 	return map[string]any{

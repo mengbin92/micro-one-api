@@ -1423,3 +1423,27 @@ func TestSyncChannelModelMappings_SkipsWildcards(t *testing.T) {
 	require.Len(t, modelRows, 1)
 	assert.Equal(t, "gpt-4o", modelRows[0].ModelID)
 }
+
+func TestChannelAggregateIncludesChannelsBeyondSample(t *testing.T) {
+	r := setupChannelTestDB(t)
+	ctx := t.Context()
+	now := time.Now().Unix()
+	for range 6 {
+		require.NoError(t, r.CreateChannel(ctx, &biz.Channel{
+			Name: "fixture", Group: "visible", Status: biz.ChannelStatusEnabled,
+			Balance: 2, BalanceUpdatedTime: now, Models: []string{"model-a"},
+		}))
+	}
+	require.NoError(t, r.CreateChannel(ctx, &biz.Channel{
+		Name: "other", Group: "elsewhere", Status: biz.ChannelStatusEnabled,
+		Balance: 999, Models: []string{"private-model"},
+	}))
+	uc := biz.NewChannelUsecase(r, nil)
+	sample, count, err := uc.ListChannels(ctx, 1, 5, "", "visible", 0, 0)
+	require.NoError(t, err)
+	require.Len(t, sample, 5)
+	require.EqualValues(t, 6, count)
+	total, err := uc.AggregateChannels(ctx, "", "visible", 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, biz.ChannelListAggregate{Balance: 12, ConfiguredModels: 1}, total)
+}

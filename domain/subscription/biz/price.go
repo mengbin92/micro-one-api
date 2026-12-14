@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"math"
 	"math/big"
@@ -29,6 +30,16 @@ func WalletPriceAmount(priceCNY int64) (int64, error) {
 // WalletAmountForMoneyCents converts a CNY payment amount with a frozen rate.
 func WalletAmountForMoneyCents(moneyCents int64, rechargeMultiplier float64) (int64, error) {
 	return convertedWalletAmount(moneyCents, 100, rechargeMultiplier)
+}
+
+// RechargeOrderTradeNo keeps the provider order key stable across replays.
+func RechargeOrderTradeNo(userID, channel, requestID string) string {
+	if channel == "wechat" {
+		sum := sha256.Sum256([]byte(userID + ":" + requestID))
+		return fmt.Sprintf("W%x", sum[:15])
+	}
+	sum := sha256.Sum256([]byte(userID + ":" + channel + ":" + requestID))
+	return fmt.Sprintf("R%x", sum[:20])
 }
 
 func walletPriceAmount(priceCNY int64, rechargeMultiplier float64) (int64, error) {

@@ -5,16 +5,23 @@ test('configured Native recharge, uncertain result retry and order continuation'
   let enabled = true;
   let uncertain = true;
   let paid = false;
+  let rate = 10;
   const keys: string[] = [];
   const qr = 'weixin://wxpay/bizpayurl/up?pr=local-native-fixture';
-  const order = () => ({ id: 1, trade_no: 'WX-FIXTURE', channel: 'wechat', status: paid ? 'paid' : 'pending', asset_type: 'balance', asset_amount: 2_000_000, money_cents: 2000, currency: 'CNY', pay_url: uncertain ? '' : qr });
+  const order = () => ({ id: 1, trade_no: 'WX-FIXTURE', channel: 'wechat', status: paid ? 'paid' : 'pending', asset_type: 'balance', asset_amount: 200_000 * rate, money_cents: 2000, currency: 'CNY', pay_url: uncertain ? '' : qr });
   await page.route('**/api/**', route => route.fulfill({ json: { success: true, data: [] } }));
   await page.route('**/api/user/authorization?**', route => route.fulfill({ json: { authorization_mode: 'legacy', legacy_admin: false } }));
   await page.route('**/api/user/self', route => route.fulfill({ json: { success: true, data: { id: 7, username: 'fixture-user', role: 1 } } }));
   await page.route('**/api/user/payment/channels', route => route.fulfill({ json: { success: true, data: { channels: enabled ? [{ channel: 'wechat', currency: 'CNY', asset_types: ['balance'] }] : [] } } }));
-  await page.route('**/api/user/pay', route => {
+  await page.route(/\/api\/user\/pay(?:\?.*)?$/, route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { success: true, data: { money_cents: 2000, wallet_amount: 200_000 * rate, multiplier: rate, version: `quote-${rate}` } } });
+    }
     const body = route.request().postDataJSON();
-    expect(body).toEqual({ amount: 20, payment_method: 'wechat' });
+    expect(body).toMatchObject({ amount: '20', payment_method: 'wechat' });
+    if (body.quote_version !== `quote-${rate}`) {
+      return route.fulfill({ status: 409, json: { success: false, message: 'quote changed' } });
+    }
     keys.push(route.request().headers()['idempotency-key']);
     return route.fulfill({ json: { success: true, data: { trade_no: 'WX-FIXTURE', pay_url: uncertain ? '' : qr, order: order() } } });
   });
@@ -30,6 +37,16 @@ test('configured Native recharge, uncertain result retry and order continuation'
   await page.goto('/recharge');
   await expect(page.getByRole('button', { name: '微信支付', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '支付宝', exact: true })).toHaveCount(0);
+  const submit = page.getByRole('button', { name: /确认支付/ });
+  const amount = page.getByLabel('自定义金额');
+  await amount.fill('1.005');
+  await expect(submit).toBeDisabled();
+  await amount.fill('20');
+  await expect(submit).toBeEnabled();
+  rate = 8;
+  await submit.click();
+  await expect(page.getByText('1 CNY = 8 USD', { exact: true })).toHaveCount(2);
+  expect(keys).toHaveLength(0);
   await page.getByRole('button', { name: /确认支付/ }).click();
   let dialog = page.getByRole('dialog');
   await expect(dialog.getByText('下单结果暂未确认，请先刷新订单状态。再次尝试将复用本次订单。')).toBeVisible();

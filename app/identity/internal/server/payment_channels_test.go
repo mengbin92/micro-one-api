@@ -66,11 +66,12 @@ func TestPaymentChannelsUsesBillingConfigurationAndFailsClosed(t *testing.T) {
 }
 
 func TestWechatRechargePreservesDecimalAmountAndIdempotencyKey(t *testing.T) {
+	t.Setenv("RECHARGE_AMOUNT_MULTIPLIER", "10")
 	uc := biz.NewIdentityUsecase(identitydata.NewMemoryRepositoryForTest(), nil)
 	_, token := registerAndLoginForHTTPTest(t, uc)
 	client := &identityHTTPBillingClient{}
 	srv := NewHTTPServer(":0", uc, nil, client)
-	req := httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(`{"amount":1.005,"payment_method":"wechat"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(`{"amount":"1.01","payment_method":"wechat","quote_version":"`+rechargeQuoteVersion(101, 101000)+`"}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Idempotency-Key", "wechat-attempt-1")
 	rec := httptest.NewRecorder()
@@ -89,7 +90,7 @@ func TestRechargeRejectsUnboundedDecimalExponents(t *testing.T) {
 	_, token := registerAndLoginForHTTPTest(t, uc)
 	client := &identityHTTPBillingClient{}
 	srv := NewHTTPServer(":0", uc, nil, client)
-	for _, amount := range []string{"1e2147483647", "1e-2147483647", "1e1000000", "1e-1000000", `"1e2147483647"`, `"1e-2147483647"`, "12345678901234567890123456789012345"} {
+	for _, amount := range []string{"1.005", "1e2147483647", "1e-2147483647", "1e1000000", "1e-1000000", `"1e2147483647"`, `"1e-2147483647"`, "12345678901234567890123456789012345"} {
 		req := httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(`{"amount":`+amount+`,"payment_method":"wechat"}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
@@ -100,5 +101,28 @@ func TestRechargeRejectsUnboundedDecimalExponents(t *testing.T) {
 	}
 	if len(client.createOrderCalls) != 0 {
 		t.Fatal("invalid amount reached billing")
+	}
+}
+
+func TestRechargeRequotesWithoutCreatingOrderAfterRateChanges(t *testing.T) {
+	t.Setenv("RECHARGE_AMOUNT_MULTIPLIER", "10")
+	uc := biz.NewIdentityUsecase(identitydata.NewMemoryRepositoryForTest(), nil)
+	_, token := registerAndLoginForHTTPTest(t, uc)
+	client := &identityHTTPBillingClient{}
+	srv := NewHTTPServer(":0", uc, nil, client)
+	get := httptest.NewRequest(http.MethodGet, "/api/user/pay?amount=1.23", nil)
+	get.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"wallet_amount":123000`) {
+		t.Fatalf("quote status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	t.Setenv("RECHARGE_AMOUNT_MULTIPLIER", "8")
+	post := httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(`{"amount":"1.23","quote_version":"`+rechargeQuoteVersion(123, 123000)+`"}`))
+	post.Header.Set("Authorization", "Bearer "+token)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"wallet_amount":98400`) || len(client.createOrderCalls) != 0 {
+		t.Fatalf("stale quote status=%d body=%s creates=%d", rec.Code, rec.Body.String(), len(client.createOrderCalls))
 	}
 }

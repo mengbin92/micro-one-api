@@ -151,7 +151,17 @@ func TestIAMWechatPaymentThroughRealOwners(t *testing.T) {
 	require.NotContains(t, channels.Body.String(), "api_v3_key")
 	_, err = billing.ListPaymentChannels(context.Background(), &billingv1.ListPaymentChannelsRequest{})
 	require.Error(t, err, "dedicated caller without user credential cannot list channels")
-	created := request(http.MethodPost, "/api/user/pay", `{"amount":1.23,"payment_method":"wechat"}`, session)
+	quoted := request(http.MethodGet, "/api/user/pay?amount=1.23", "", session)
+	require.Equal(t, http.StatusOK, quoted.Code, quoted.Body.String())
+	var quote struct {
+		Data struct {
+			Version string `json:"version"`
+		} `json:"data"`
+	}
+	require.NoError(t, jsonx.Unmarshal(quoted.Body.Bytes(), &quote))
+	require.NotEmpty(t, quote.Data.Version)
+	payload := `{"amount":1.23,"payment_method":"wechat","quote_version":"` + quote.Data.Version + `"}`
+	created := request(http.MethodPost, "/api/user/pay", payload, session)
 	var reply struct {
 		Success bool `json:"success"`
 		Data    struct {
@@ -163,7 +173,7 @@ func TestIAMWechatPaymentThroughRealOwners(t *testing.T) {
 	require.True(t, reply.Success, created.Body.String())
 	require.Equal(t, "weixin://wxpay/bizpayurl?pr=fixture", reply.Data.Order.GetPayUrl())
 	require.EqualValues(t, 123, reply.Data.Order.GetMoneyCents())
-	require.Contains(t, request(http.MethodPost, "/api/user/pay", `{"amount":1.23,"payment_method":"wechat"}`, session).Body.String(), reply.Data.Order.GetTradeNo())
+	require.Contains(t, request(http.MethodPost, "/api/user/pay", payload, session).Body.String(), reply.Data.Order.GetTradeNo())
 	require.EqualValues(t, 1, creates.Load())
 	listed := request(http.MethodGet, "/api/user/payment/orders", "", session)
 	require.Contains(t, listed.Body.String(), reply.Data.Order.GetTradeNo())

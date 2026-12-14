@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 	adminv1 "micro-one-api/api/admin/v1"
 	billingv1 "micro-one-api/api/billing/v1"
+	channelv1 "micro-one-api/api/channel/v1"
 	commonv1 "micro-one-api/api/common/v1"
 )
 
@@ -32,7 +33,7 @@ type SummarySectionStatus struct {
 // Each field has one writer and is read only after all workers have joined.
 type AdminSummaryData struct {
 	Users                             *adminv1.AdminListUsersResponse
-	Channels                          *adminv1.AdminListChannelsResponse
+	Channels                          *channelv1.ListChannelsResponse
 	Stats                             map[string]any
 	SubscriptionAccounts              *adminv1.AdminListSubscriptionAccountsResponse
 	ActiveUsers                       *adminv1.AdminListUsersResponse
@@ -124,8 +125,8 @@ func (s *AdminService) LoadSummary(parent context.Context) *AdminSummaryData {
 		summaryFetch("users", &out.Users, func(ctx context.Context) (*adminv1.AdminListUsersResponse, error) {
 			return s.ListUsers(ctx, &adminv1.AdminListUsersRequest{Page: 1, PageSize: 5})
 		}),
-		summaryFetch("channels", &out.Channels, func(ctx context.Context) (*adminv1.AdminListChannelsResponse, error) {
-			return s.ListChannels(ctx, &adminv1.AdminListChannelsRequest{Page: 1, PageSize: 5})
+		summaryFetch("channels", &out.Channels, func(ctx context.Context) (*channelv1.ListChannelsResponse, error) {
+			return s.channelClient.ListChannels(operatorRPCContext(ctx), &channelv1.ListChannelsRequest{Page: 1, PageSize: 5, IncludeAggregate: true})
 		}),
 		summaryFetch("usage_stats", &out.Stats, func(ctx context.Context) (map[string]any, error) {
 			return s.GetLogStats(ctx, &adminv1.ListLogsRequest{Page: 1, PageSize: 1000})
