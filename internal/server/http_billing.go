@@ -380,6 +380,10 @@ func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID 
 	_, durable := s.executionAttempts.Load(reservationID)
 	resp, err := s.commitQuotaRPCWithRetry(billingCtx, req, durable && success)
 	recoveredCommit := false
+	if kratoserrors.Reason(err) == billingv1.RoutingBillingErrorReason_SETTLEMENT_PAYLOAD_CONFLICT.String() {
+		recordRelayQuotaOutcome(ctx, "commit_error")
+		return nil, err
+	}
 	if err != nil {
 		// The commit RPC is idempotent server-side (in-tx row-locked re-entry
 		// returns the stored result), but a transport error may still hide an
@@ -529,7 +533,7 @@ func (s *HTTPServer) commitQuotaRPCWithRetry(ctx context.Context, req *billingv1
 			return resp, nil
 		}
 		lastErr = err
-		if kratoserrors.Reason(err) == billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String() {
+		if reason := kratoserrors.Reason(err); reason == billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String() || reason == billingv1.RoutingBillingErrorReason_SETTLEMENT_PAYLOAD_CONFLICT.String() {
 			break
 		}
 		if attempt == relayCommitMaxAttempts-1 {

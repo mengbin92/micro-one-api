@@ -7,6 +7,7 @@ import (
 
 	"micro-one-api/app/billing/internal/biz"
 	"micro-one-api/domain/requesttrace"
+	subscriptionbiz "micro-one-api/domain/subscription/biz"
 	"micro-one-api/pkg/jsonx"
 
 	"github.com/google/uuid"
@@ -60,6 +61,32 @@ func (r *settlementTaskRepo) SaveTask(ctx context.Context, task *biz.SettleTask)
 	return nil
 }
 
+// Lock the reservation first. A subsequent synchronous commit must respect
+// the same immutable task as the asynchronous worker, even after a restart.
+func acceptedSettlement(db *gorm.DB, id string) (settlementTaskModel, *biz.SettleTask, error) {
+	var row settlementTaskModel
+	q := db.Where("reservation_id = ?", id)
+	if !isSQLite(dialectorName(db)) {
+		q = q.Clauses(forUpdateClause(dialectorName(db)))
+	}
+	if err := q.Limit(1).Find(&row).Error; err != nil {
+		return row, nil, err
+	}
+	if row.ID == 0 {
+		return row, nil, nil
+	}
+	var saved biz.SettleTask
+	if jsonx.Unmarshal([]byte(row.Payload), &saved) != nil || saved.ReservationID != id || saved.ValidateReceipt() != nil {
+		return row, nil, biz.ErrSettlementReceiptInvalid
+	}
+	return row, &saved, nil
+}
+
+func (r *reservationRepo) AcceptedSettlementInTx(ctx context.Context, tx subscriptionbiz.Tx, id string) (*biz.SettleTask, error) {
+	_, saved, err := acceptedSettlement(txDB(tx).WithContext(ctx), id)
+	return saved, err
+}
+
 func (r *settlementTaskRepo) AcceptTask(ctx context.Context, task *biz.SettleTask) (*biz.SettlementReceipt, error) {
 	if err := task.ValidateReceipt(); err != nil {
 		return nil, err
@@ -81,26 +108,14 @@ func (r *settlementTaskRepo) AcceptTask(ctx context.Context, task *biz.SettleTas
 		if err != nil {
 			return err
 		}
-		var existing settlementTaskModel
-		q := tx.WithContext(ctx).Where("reservation_id = ?", task.ReservationID)
-		if !isSQLite(dialectorName(tx)) {
-			q = q.Clauses(forUpdateClause(dialectorName(tx)))
-		}
-		if err := q.Limit(1).Find(&existing).Error; err != nil {
+		existing, saved, err := acceptedSettlement(tx.WithContext(ctx), task.ReservationID)
+		if err != nil {
 			return err
 		}
-		receipt.Duplicate, receipt.Received = existing.ID != 0, existing.ID != 0
-		if existing.ID != 0 {
-			var saved biz.SettleTask
-			if jsonx.Unmarshal([]byte(existing.Payload), &saved) != nil || saved.ReservationID != existing.ReservationID || saved.ValidateReceipt() != nil {
-				return biz.ErrSettlementReceiptInvalid
-			}
-			acceptedDigest, err := saved.PayloadDigest()
-			if err != nil {
-				return biz.ErrSettlementReceiptInvalid
-			}
-			if acceptedDigest != digest {
-				return biz.ErrSettlementPayloadConflict
+		receipt.Duplicate, receipt.Received = saved != nil, saved != nil
+		if saved != nil {
+			if err := saved.MatchPayload(task); err != nil {
+				return err
 			}
 		}
 		switch reservation.Status {

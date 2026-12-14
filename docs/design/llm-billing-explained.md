@@ -305,3 +305,5 @@ HTTP、gRPC 和原生执行都使用最终账本事务。上新 Billing 前先�
 
 HTTP、Responses WebSocket 和 gRPC Relay 共用普通预扣续租逻辑。
 续租随请求或当前 WebSocket 轮次结束而停止。
+
+成功任务一经受理，后续同步提交、故障回退和 worker 结算都在同一预扣事务内核对原始用量摘要。载荷不同返回 `SETTLEMENT_PAYLOAD_CONFLICT`，Relay 不会用另一笔已提交结果覆盖冲突。预扣状态和任务状态分别负责金融终态与投递恢复。

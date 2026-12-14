@@ -344,7 +344,7 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 			}, nil
 		}
 		if err := s.asyncUc.Settle(ctx, task); err != nil {
-			if errors.Is(err, biz.ErrSettlementReservationClosed) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) {
+			if errors.Is(err, biz.ErrSettlementReservationClosed) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) || errors.Is(err, biz.ErrSettlementPayloadConflict) {
 				return nil, err
 			}
 			return &billingv1.CommitQuotaResponse{Success: false, ErrorMessage: fmt.Sprintf("async settlement not accepted: %v", err)}, nil
@@ -368,7 +368,7 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	if metrics.BillingCommitDuration != nil {
 		metrics.BillingCommitDuration.WithLabelValues("sync").Observe(time.Since(commitStart).Seconds())
 	}
-	if errors.Is(err, biz.ErrSettlementReservationClosed) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) {
+	if errors.Is(err, biz.ErrSettlementReservationClosed) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) || errors.Is(err, biz.ErrSettlementPayloadConflict) {
 		return nil, err
 	}
 	if errors.Is(err, biz.ErrSettlementReceiptUnavailable) {

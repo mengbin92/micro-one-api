@@ -155,3 +155,30 @@ func TestAcceptedSettlementAndReleaseAreMutuallyExclusive(t *testing.T) {
 		})
 	}
 }
+
+func TestAcceptedSettlementBindsSyncCommit(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			t.Setenv("BILLING_REQUEST_SNAPSHOT_V2", "true")
+			ctx := t.Context()
+			db := testutil.RoutingContextDB(t, dialect)
+			uc, _, d, _, _ := snapshotBillingFixture(t, db, false, 1, 1)
+			r, err := uc.ReserveQuota(ctx, "7001", "first-accepted", 1000, "m", "1", 0, requestContext())
+			require.NoError(t, err)
+			task := &biz.SettleTask{ReservationID: r.ReservationID, Success: true, ActualTokens: 1000, Usage: biz.LedgerUsage{PromptTokens: 1000}}
+			store := NewSettlementTaskRepo(d)
+			require.NoError(t, store.SaveTask(ctx, task))
+			for range 2 {
+				_, _, _, err := uc.CommitQuotaWithUsageAndSplit(ctx, r.ReservationID, 2000, true, biz.LedgerUsage{PromptTokens: 2000})
+				require.ErrorIs(t, err, biz.ErrSettlementPayloadConflict)
+				cost, _, err := uc.CommitQuotaWithUsage(ctx, r.ReservationID, 1000, true, task.Usage)
+				require.NoError(t, err)
+				require.EqualValues(t, 1000, cost)
+			}
+			receipt, err := store.(biz.DurableSettlementTaskStore).AcceptTask(ctx, task)
+			require.NoError(t, err)
+			require.True(t, receipt.Settled)
+			require.EqualValues(t, 1000, receipt.CommittedAmount)
+		})
+	}
+}

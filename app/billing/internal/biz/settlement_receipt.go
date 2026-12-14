@@ -46,6 +46,21 @@ func (t *SettleTask) PayloadDigest() (string, error) {
 	return (billingdomain.SettlementPayload{ReservationID: t.ReservationID, ActualTokens: t.ActualTokens, Success: t.Success, SubscriptionAccountID: t.SubscriptionAccountID, Usage: usage}).Digest()
 }
 
+func (t *SettleTask) MatchPayload(incoming *SettleTask) error {
+	want, err := t.PayloadDigest()
+	if err != nil {
+		return ErrSettlementReceiptInvalid
+	}
+	got, err := incoming.PayloadDigest()
+	if err != nil {
+		return ErrSettlementReceiptInvalid
+	}
+	if want != got {
+		return ErrSettlementPayloadConflict
+	}
+	return nil
+}
+
 func (t *SettleTask) ValidateReceipt() error {
 	if t == nil || t.ReservationID == "" || len(t.ReservationID) > 128 {
 		return ErrSettlementReceiptInvalid

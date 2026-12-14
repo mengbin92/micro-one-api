@@ -1063,13 +1063,31 @@ func (uc *BillingUsecase) commitQuotaDualTrack(ctx context.Context, reservationI
 	var settledModel string
 	var settledUpstreamCost int64
 	var newlySettled bool
+	originalUsage := usage
 	if err := runner.RunInTx(ctx, func(ctx context.Context, tx subscriptionbiz.Tx) error {
 		// The runner may replay a rolled-back attempt and then observe a
 		// concurrent writer's committed reservation. Only the winning attempt counts.
 		newlySettled = false
+		usage = originalUsage
 		won, err := uc.reservationRepo.CASReservationStatus(ctx, tx, reservationID, ReservationStatusReserved, ReservationStatusCommitting)
 		if err != nil {
 			return fmt.Errorf("cas reservation: %w", err)
+		}
+		// CAS has locked the hold. Verify the original input before deriving
+		// subscription account overrides or applying frozen prices.
+		if guard, ok := uc.reservationRepo.(interface {
+			AcceptedSettlementInTx(context.Context, subscriptionbiz.Tx, string) (*SettleTask, error)
+		}); ok {
+			accepted, err := guard.AcceptedSettlementInTx(ctx, tx, reservationID)
+			if err != nil {
+				return settlementReadError(err)
+			}
+			if accepted != nil {
+				incoming := &SettleTask{ReservationID: reservationID, Success: true, ActualTokens: actualTokens, SubscriptionAccountID: usage.SubscriptionAccountID, Usage: usage}
+				if err := accepted.MatchPayload(incoming); err != nil {
+					return err
+				}
+			}
 		}
 		if !won {
 			// Concurrent or retry: read the row's current state and

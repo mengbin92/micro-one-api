@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	stderrors "errors"
+	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"math"
 	"testing"
 
@@ -381,5 +382,15 @@ func TestCommitQuota_RecoveryStatesAreDiagnosable(t *testing.T) {
 				t.Fatalf("recovery state = %q, want %q", state, tt.want)
 			}
 		})
+	}
+}
+
+func TestCommitQuotaConflictNeverRecoversDifferentPayload(t *testing.T) {
+	conflict := kratoserrors.Conflict(billingv1.RoutingBillingErrorReason_SETTLEMENT_PAYLOAD_CONFLICT.String(), "already accepted")
+	client := &rawBillingClient{commitErrs: []error{conflict}}
+	server := &HTTPServer{billingClient: client}
+	err := server.commitQuota(t.Context(), "r", 20, true, usageLogInput{UserID: 1, RequestID: "attempt"})
+	if !stderrors.Is(err, conflict) || client.commits != 1 || client.listAttemptsCalls != 0 {
+		t.Fatalf("conflict=%v commits=%d recoveries=%d", err, client.commits, client.listAttemptsCalls)
 	}
 }
