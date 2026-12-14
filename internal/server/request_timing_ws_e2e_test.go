@@ -59,33 +59,24 @@ func (d timingSessionDialer) Dial(ctx context.Context, url string, headers http.
 	return newCoderWSUpstreamDialer(nil).Dial(ctx, url, headers)
 }
 
-func TestWSEvidenceHistoryLimitRequiresDurableDelivery(t *testing.T) {
-	for _, durable := range []bool{false, true} {
-		t.Run(fmt.Sprintf("durable=%t", durable), func(t *testing.T) {
-			client, upstream := newFakeFrameConn(evidence.MaxEvents+1), newFakeFrameConn(evidence.MaxEvents+1)
-			for turn := range evidence.MaxEvents + 1 {
-				upstream.in <- fakeFrame{msgType: coderws.MessageText, payload: []byte(fmt.Sprintf(
-					`{"type":"response.completed","response":{"id":"history_%d","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`, turn))}
-			}
-			close(upstream.in)
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			completed := 0
-			_, exit := relayOpenAIWSFrames(ctx, client, upstream, []byte(`{"type":"response.create","model":"test"}`), openAIWSRelayOptions{
-				durableHistoryLimit: durable,
-				durableRecord:       func(evidence.Record) error { return nil },
-				onTurnComplete:      func(openAIWSTurnResult) { completed++ },
-			})
-			require.NotNil(t, exit)
-			if durable {
-				require.Equal(t, "durable_history_limit", exit.stage)
-				require.Equal(t, evidence.MaxEvents, completed)
-			} else {
-				require.Equal(t, "read_upstream", exit.stage)
-				require.Equal(t, evidence.MaxEvents+1, completed)
-			}
-		})
+func TestWSResponseHistoryLimit(t *testing.T) {
+	client, upstream := newFakeFrameConn(evidence.MaxEvents+1), newFakeFrameConn(evidence.MaxEvents+1)
+	for turn := range evidence.MaxEvents + 1 {
+		upstream.in <- fakeFrame{msgType: coderws.MessageText, payload: []byte(fmt.Sprintf(
+			`{"type":"response.completed","response":{"id":"history_%d","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`, turn))}
 	}
+	close(upstream.in)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	completed := 0
+	result, exit := relayOpenAIWSFrames(ctx, client, upstream, []byte(`{"type":"response.create","model":"test"}`), openAIWSRelayOptions{
+		durableRecord:  func(evidence.Record) error { return nil },
+		onTurnComplete: func(openAIWSTurnResult) { completed++ },
+	})
+	require.NotNil(t, exit)
+	require.Equal(t, "response_history_limit", exit.stage)
+	require.EqualValues(t, evidence.MaxEvents, result.upstreamToClient)
+	require.Equal(t, evidence.MaxEvents, completed)
 }
 
 func TestWSTimingMultiTurnSocket(t *testing.T) {
@@ -162,23 +153,32 @@ func TestWSTimingMultiTurnSocket(t *testing.T) {
 	server.wsPool.dialer = timingSessionDialer{sessions: sessions}
 	srv := khttp.NewServer(khttp.Timeout(0))
 	server.RegisterRoutes(srv)
-	done := make(chan struct{})
+	done := make(chan struct{}, 1)
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(done)
+		defer func() { done <- struct{}{} }()
 		srv.ServeHTTP(w, r)
 	}))
 	defer gateway.Close()
-	conn, _, err := coderws.Dial(ctx, wsURL(gateway.URL)+"/v1/responses", &coderws.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer user-token"}},
-	})
-	require.NoError(t, err)
-	defer conn.CloseNow()
+	var conn *coderws.Conn
+	defer func() {
+		if conn != nil {
+			_ = conn.CloseNow()
+		}
+	}()
+
 	started := time.Now()
 	observations, traces, reservations := map[string]bool{}, map[string]bool{}, map[string]string{}
 	var connectionID string
 	var session *wsTimingSession
 	var heapAt128, heapAtEnd uint64
 	for turn := range turns {
+		firstOnConnection := turn%evidence.MaxEvents == 0
+		if firstOnConnection {
+			conn, _, err = coderws.Dial(ctx, wsURL(gateway.URL)+"/v1/responses", &coderws.DialOptions{
+				HTTPHeader: http.Header{"Authorization": []string{"Bearer user-token"}},
+			})
+			require.NoError(t, err)
+		}
 		require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5","input":"hello"}`)))
 		for {
 			_, payload, err := conn.Read(ctx)
@@ -190,7 +190,7 @@ func TestWSTimingMultiTurnSocket(t *testing.T) {
 			}
 		}
 		summary := awaitTiming(t, summaries)
-		if turn == 0 {
+		if firstOnConnection {
 			connectionID = summary.ConnectionID
 			require.NotEmpty(t, connectionID)
 			session = <-sessions
@@ -220,7 +220,7 @@ func TestWSTimingMultiTurnSocket(t *testing.T) {
 		}
 		require.True(t, phases["quota.reserve"] && phases["quota.commit"] && phases["response.stream"])
 		for _, phase := range []string{"ws.accept", "ws.first_frame", "ws.upstream.dial"} {
-			require.Equal(t, turn == 0, phases[phase], "%s belongs only to the initial turn", phase)
+			require.Equal(t, firstOnConnection, phases[phase], "%s belongs only to the initial turn", phase)
 		}
 		session.mu.Lock()
 		pending, indexed, retained := len(session.turns), len(session.byID), len(session.completed)
@@ -237,13 +237,16 @@ func TestWSTimingMultiTurnSocket(t *testing.T) {
 			}
 			heapAtEnd = memory.HeapAlloc
 		}
+		if (turn+1)%evidence.MaxEvents == 0 || turn == turns-1 {
+			_ = conn.CloseNow()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("gateway did not release the closed socket")
+			}
+		}
 	}
-	require.NoError(t, conn.Close(coderws.StatusNormalClosure, "finished"))
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("gateway did not release the closed socket")
-	}
+
 	require.NoError(t, exporter.Close(ctx))
 	select {
 	case <-summaries:

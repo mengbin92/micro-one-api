@@ -27,7 +27,7 @@ type openAIWSRelayOptions struct {
 	observationVersion  string
 	durableRecord       func(evidence.Record) error
 	durableBefore       func() error
-	durableHistoryLimit bool
+	turns               *routingWSTurns
 	beforeWriteUp       func(context.Context, coderws.MessageType, []byte) ([]byte, error)
 	writeTimeout        time.Duration
 	idleTimeout         time.Duration
@@ -65,6 +65,25 @@ type openAIWSTurnResult struct {
 	errorMessage      string
 	usage             openAIWSRelayUsage
 	duration          time.Duration
+}
+
+// Failure and cancellation without any billable bucket release the hold.
+func (turn openAIWSTurnResult) billable() bool {
+	switch {
+	case turn.usage.totalTokens > 0, turn.usage.reportedTotalTokens > 0,
+		turn.usage.promptTokens > 0, turn.usage.completionTokens > 0, turn.usage.cacheReadTokens > 0,
+		turn.usage.cacheCreation5mTokens > 0, turn.usage.cacheCreation1hTokens > 0:
+		return true
+	}
+	switch strings.ToLower(turn.responseStatus) {
+	case "failed", "cancelled", "canceled":
+		return false
+	}
+	switch turn.terminalEventType {
+	case "response.failed", "response.cancelled", "response.canceled":
+		return false
+	}
+	return true
 }
 
 // openAIWSRelayResult is the aggregate result of a relay session across all
@@ -147,6 +166,8 @@ type openAIWSRelayState struct {
 	// a stale status never leaks into the next turn's classification.
 	pendingTerminal openAIWSTurnOutcome
 	turnStartByID   map[string]time.Time
+	turns           *routingWSTurns
+	completed       map[string]struct{}
 }
 
 // openAIWSTurnOutcome is the outcome evidence carried by a terminal event
@@ -160,6 +181,7 @@ type openAIWSTurnOutcome struct {
 func newOpenAIWSRelayState() *openAIWSRelayState {
 	return &openAIWSRelayState{
 		turnStartByID: make(map[string]time.Time, 8),
+		completed:     make(map[string]struct{}, evidence.MaxEvents),
 	}
 }
 
@@ -195,6 +217,16 @@ func (st *openAIWSRelayState) observeUpstreamFrame(payload []byte, msgType coder
 	if eventType == "" {
 		return "", "", false
 	}
+	terminal = isOpenAIWSTerminalEvent(eventType)
+	if st.turns != nil {
+		if !st.turns.acceptResponse(eventType, responseID, terminal) {
+			return "", "", false
+		}
+	} else if _, done := st.completed[responseID]; done || (terminal && responseID == "") {
+		return "", "", false
+	} else if terminal {
+		st.completed[responseID] = struct{}{}
+	}
 
 	// Record turn start when we first observe a response id so terminal-event
 	// duration can be measured per-turn.
@@ -225,8 +257,7 @@ func (st *openAIWSRelayState) observeUpstreamFrame(payload []byte, msgType coder
 		}
 	}
 
-	if isOpenAIWSTerminalEvent(eventType) {
-		terminal = true
+	if terminal {
 		st.mu.Lock()
 		st.terminalEvent = eventType
 		st.pendingTerminal = parseOpenAIWSTerminalOutcome(frame)
@@ -263,7 +294,7 @@ func parseOpenAIWSTerminalOutcome(frame map[string]any) openAIWSTurnOutcome {
 // finishTurn reports a completed turn through the onTurnComplete callback. It
 // computes the turn duration from the recorded start time for this response id.
 func (st *openAIWSRelayState) finishTurn(opts *openAIWSRelayOptions, eventType, responseID string, now time.Time) {
-	if opts == nil || opts.onTurnComplete == nil || responseID == "" {
+	if responseID == "" {
 		return
 	}
 	var duration time.Duration
@@ -272,21 +303,15 @@ func (st *openAIWSRelayState) finishTurn(opts *openAIWSRelayOptions, eventType, 
 		duration = max(now.Sub(startAt), 0)
 		delete(st.turnStartByID, responseID)
 	}
-	// Consume the terminal payload outcome together with the turn so a
-	// skipped turn (duration == 0 below) cannot leak its status into the next
-	// turn's classification.
+	// Consume this terminal's evidence and reset the usage baseline.
 	outcome := st.pendingTerminal
 	st.pendingTerminal = openAIWSTurnOutcome{}
-	// Report only this turn's usage: the delta since the previous turn
-	// callback. The baseline advances even when the turn is not emitted
-	// (below), so usage re-parsed by a stray duplicate terminal event is
-	// discarded instead of inflating the next turn.
+	// Report the delta since the previous terminal.
 	usage := deltaOpenAIWSRelayUsage(st.usage, st.billedUsage)
 	st.billedUsage = st.usage
+	st.usage.shape = usagepkg.FieldShapeSignals{}
 	st.mu.Unlock()
-	if duration == 0 {
-		// No recorded start (e.g. terminal event without a prior response id
-		// frame): do not emit a misleading duration.
+	if opts == nil || opts.onTurnComplete == nil {
 		return
 	}
 	opts.onTurnComplete(openAIWSTurnResult{
@@ -417,6 +442,7 @@ func relayOpenAIWSFrames(
 	}
 
 	state := newOpenAIWSRelayState()
+	state.turns = opts.turns
 	relayCtx, relayCancel := context.WithCancel(ctx)
 	defer relayCancel()
 	observationVersion := opts.observationVersion
@@ -660,14 +686,11 @@ func relayOpenAIWSFrames(
 			return nil
 		}
 		var shadow *evidence.Tracker
-		var shadowResponseOrder []string
-		var seenShadowResponses map[string]bool
 		// The observation sink alone must drive native parsing: an empty
 		// financial allowlist and the disabled shadow cannot suppress evidence.
 		observe := recorder != nil || durable != nil || currentObsSink() != nil
 		if observe {
 			shadow = evidence.NewTracker("responses")
-			seenShadowResponses = map[string]bool{}
 		}
 		defer func() {
 			if observe && shadow.EventCount > 0 {
@@ -687,34 +710,18 @@ func relayOpenAIWSFrames(
 				return
 			}
 			markActivity()
-			if observe && msgType == coderws.MessageText {
-				o := evidence.Parse(payload, "responses")
-				if o.ProviderRequestID == "" || !seenShadowResponses[o.ProviderRequestID] {
-					shadow.ObserveFrame(payload)
-					if o.Terminal != "" {
-						observation, complete := shadow.Finish()
-						record := evidence.Record{Observation: observation, Execution: "response_received", Stream: true, Complete: complete, Events: shadow.Events, EventCount: shadow.EventCount, DroppedEvents: shadow.DroppedEvents}
-						protocolComplete := shadow.ProtocolComplete()
-						// Retire this terminal before callbacks: a failed financial
-						// write must not make the exit defer emit it a second time.
-						shadow = evidence.NewTracker("responses")
-						if err := emit(record, protocolComplete); err != nil {
-							exitCh <- openAIWSRelayExit{stage: "durable_evidence", err: err}
-							return
-						}
-						if o.ProviderRequestID != "" {
-							// shortcut: retain 32 completed IDs, use durable attempt evidence in P1.
-							seenShadowResponses[o.ProviderRequestID] = true
-							shadowResponseOrder = append(shadowResponseOrder, o.ProviderRequestID)
-							if len(shadowResponseOrder) > evidence.MaxEvents {
-								if opts.durableHistoryLimit {
-									exitCh <- openAIWSRelayExit{stage: "durable_history_limit", err: errors.New("durable websocket history limit reached")}
-									return
-								}
-								delete(seenShadowResponses, shadowResponseOrder[0])
-								shadowResponseOrder = shadowResponseOrder[1:]
-							}
-						}
+			eventType, responseID, terminal := state.observeUpstreamFrame(payload, msgType, nowFn())
+			if observe && eventType != "" {
+				shadow.ObserveFrame(payload)
+				if terminal {
+					observation, complete := shadow.Finish()
+					record := evidence.Record{Observation: observation, Execution: "response_received", Stream: true, Complete: complete, Events: shadow.Events, EventCount: shadow.EventCount, DroppedEvents: shadow.DroppedEvents}
+					protocolComplete := shadow.ProtocolComplete()
+					// Retire the frame before writing evidence to avoid emitting it twice.
+					shadow = evidence.NewTracker("responses")
+					if err := emit(record, protocolComplete); err != nil {
+						exitCh <- openAIWSRelayExit{stage: "durable_evidence", err: err}
+						return
 					}
 				}
 			}
@@ -729,10 +736,7 @@ func relayOpenAIWSFrames(
 				}
 			}
 
-			var eventType, responseID string
-			var terminal bool
-			if msgType == coderws.MessageText {
-				eventType, responseID, terminal = state.observeUpstreamFrame(payload, msgType, nowFn())
+			if eventType != "" {
 				if opts.timings != nil {
 					_ = opts.timings.Context(responseID, relayCtx)
 					if terminal {
@@ -762,6 +766,10 @@ func relayOpenAIWSFrames(
 			opts.timings.Written(responseID, payload, terminal, nil)
 			upstreamToClient.Add(1)
 			markActivity()
+			if terminal && ((opts.turns != nil && opts.turns.historyFull()) || len(state.completed) >= evidence.MaxEvents) {
+				exitCh <- openAIWSRelayExit{stage: "response_history_limit", graceful: true}
+				return
+			}
 		}
 	}()
 

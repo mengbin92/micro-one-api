@@ -14,6 +14,7 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	billingv1 "micro-one-api/api/billing/v1"
 	channelv1 "micro-one-api/api/channel/v1"
 	"micro-one-api/domain/routing"
 	"micro-one-api/domain/upstream/provider"
@@ -336,7 +337,7 @@ func TestWebSocketLaterRecoveryProbeRequiresNewConnection(t *testing.T) {
 	frame := []byte(`{"type":"response.create","model":"gpt-5","input":"hello"}`)
 	_, err := turns.beforeWrite(context.Background(), coderws.MessageText, frame)
 	require.NoError(t, err)
-	turns.takeExecution()
+	turns.take()
 	_, err = turns.beforeWrite(context.Background(), coderws.MessageText, frame)
 	require.ErrorIs(t, err, errWSRoutingAdmission)
 	require.Contains(t, err.Error(), "fresh websocket connection")
@@ -384,4 +385,39 @@ func TestOneAPIProxyClaimsConfigurationOnlyForInference(t *testing.T) {
 			require.Equal(t, provider.HealthSuccess, control.observations[0].Outcome)
 		})
 	}
+}
+
+func TestWebSocketResponseOwnership(t *testing.T) {
+	turns := &routingWSTurns{active: &billingv1.ReserveQuotaResponse{ReservationId: "first"}}
+	state := newOpenAIWSRelayState()
+	state.turns = turns
+	now := time.Now()
+	var charged []string
+	opts := openAIWSRelayOptions{onTurnComplete: func(result openAIWSTurnResult) {
+		reservation, _ := turns.finishResponse(result.requestID)
+		require.NotNil(t, reservation)
+		charged = append(charged, reservation.ReservationId+"/"+result.requestID)
+	}}
+	observe := func(payload string) {
+		event, id, terminal := state.observeUpstreamFrame([]byte(payload), coderws.MessageText, now)
+		if terminal {
+			state.finishTurn(&opts, event, id, now)
+		}
+	}
+	first := `{"type":"response.completed","response":{"id":"A","usage":{"input_tokens":12,"output_tokens":8}}}`
+	observe(first) // terminal-only at the same timestamp
+	turns.active = &billingv1.ReserveQuotaResponse{ReservationId: "second"}
+	observe(first) // A's late replay arrives before B even binds.
+	observe(`{"type":"response.created","response":{"id":"B"}}`)
+	observe(first)
+	observe(`{"type":"response.completed","response":{"id":"B","usage":{"input_tokens":1,"output_tokens":1}}}`)
+	require.Equal(t, []string{"first/A", "second/B"}, charged)
+	usage, _, _ := state.snapshot()
+	require.EqualValues(t, 22, usage.totalTokens)
+	turns.active = &billingv1.ReserveQuotaResponse{ReservationId: "third"}
+	observe(`{"type":"response.created","response":{"id":"C"}}`)
+	observe(`{"type":"response.completed","response":{"usage":{"input_tokens":900}}}`)
+	observe(`{"type":"response.completed","response":{"id":"C"}}`)
+	require.Len(t, charged, 2)
+	require.Equal(t, "third", turns.take().GetReservationId())
 }

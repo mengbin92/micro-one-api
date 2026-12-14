@@ -446,3 +446,24 @@ func TestIsOpenAIWSDisconnectError(t *testing.T) {
 		t.Error("expected unrelated error to NOT be a disconnect")
 	}
 }
+
+func TestWSFailureBillingClassification(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		turn openAIWSTurnResult
+		want bool
+	}{
+		{"failed", openAIWSTurnResult{terminalEventType: "response.failed"}, false},
+		{"failed payload", openAIWSTurnResult{terminalEventType: "response.done", responseStatus: "failed"}, false},
+		{"canceled payload", openAIWSTurnResult{terminalEventType: "response.done", responseStatus: "canceled"}, false},
+		{"charged failure", openAIWSTurnResult{terminalEventType: "response.failed", usage: openAIWSRelayUsage{cacheCreation5mTokens: 1}}, true},
+		{"incomplete", openAIWSTurnResult{terminalEventType: "response.incomplete"}, true},
+		{"success", openAIWSTurnResult{terminalEventType: "response.completed"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.turn.billable(); got != tt.want {
+				t.Fatalf("billable = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}

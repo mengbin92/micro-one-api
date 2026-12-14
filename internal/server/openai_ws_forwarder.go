@@ -712,14 +712,9 @@ func (s *HTTPServer) runResponsesWSRelayWithFailover(
 				callbackCtx = turn.ctx
 			}
 			ctx := callbackCtx
-			turnChannel := currentChannel
-			var admittedReservation *billingv1.ReserveQuotaResponse
-			if v2Turns != nil {
-				var admittedChannel *relaybiz.Channel
-				admittedReservation, admittedChannel = v2Turns.takeExecution()
-				if admittedChannel != nil {
-					turnChannel = admittedChannel
-				}
+			admittedReservation, turnChannel := v2Turns.finishResponse(turn.requestID)
+			if admittedReservation == nil || turnChannel == nil {
+				return
 			}
 			healthErr := openAIWSTerminalHealthError(turn)
 			s.relayUsecase.RecordRoutingSourceModelHealth(ctx, turnChannel, plan.ModelHealthID(), plan.BaseModel(), healthErr, turn.duration.Milliseconds())
@@ -767,28 +762,13 @@ func (s *HTTPServer) runResponsesWSRelayWithFailover(
 				Shape:                 usage.shape,
 			}))
 			logUpstreamUsage(logInput)
-			// Each turn commits against its own reservation. The connection-level
-			// reservation only covers the first turn; a Responses WebSocket is
-			// long-lived and multi-turn, so reusing one reservation id for every
-			// turn would under-bill (or double-commit) every turn after the first.
-			turnReservationID := reservation.ReservationId
-			logInput.applyReservation(reservation)
-			if v2Turns != nil {
-				turnReservationID = ""
-				if admittedReservation != nil {
-					turnReservationID = admittedReservation.ReservationId
-					logInput.applyReservation(admittedReservation)
-				}
-			}
-			if turnReservationID != "" {
-				if commitErr := s.commitQuotaAfterResponseObserved(ctx, turnReservationID, actualTotal, true, logInput); commitErr != nil {
-					applogger.Log.Warn("failed to commit openai ws turn quota",
-						zap.String("request_id", turnID),
-						zap.Error(commitErr),
-					)
-				} else {
-					s.ingestUsageLogAfterResponse(logInput, ctx)
-				}
+			logInput.applyReservation(admittedReservation)
+			success := admittedReservation.GetExecutionDeliveryVersion() > 0 || turn.billable()
+			if commitErr := s.commitQuotaAfterResponseObserved(ctx, admittedReservation.GetReservationId(), actualTotal, success, logInput); commitErr != nil {
+				applogger.Log.Warn("failed to commit openai ws turn quota",
+					zap.String("request_id", turnID), zap.Error(commitErr))
+			} else if success {
+				s.ingestUsageLogAfterResponse(logInput, ctx)
 			}
 			// Bind the upstream response id -> channel both locally and in the
 			// cross-process sticky store (Redis) so multi-replica deployments
@@ -833,10 +813,10 @@ func (s *HTTPServer) runResponsesWSRelayWithFailover(
 				return relaybiz.WithUsageObservation(turnCtx, channel, active.RequestId, relaybiz.ResolveChannelModel(channel, plan.BaseModel()))
 			},
 			// The callback also reports contracts when durable delivery is disabled.
-			durableHistoryLimit: reservation.GetExecutionDeliveryVersion() > 0,
-			writeTimeout:        s.openAIWSWriteTimeout(),
-			idleTimeout:         s.openAIWSIdleTimeout(),
-			onTurnComplete:      onTurnComplete,
+			turns:          v2Turns,
+			writeTimeout:   s.openAIWSWriteTimeout(),
+			idleTimeout:    s.openAIWSIdleTimeout(),
+			onTurnComplete: onTurnComplete,
 		}
 		if v2Turns != nil {
 			relayOptions.beforeWriteUp = v2Turns.beforeWrite

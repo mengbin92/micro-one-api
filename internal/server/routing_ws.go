@@ -9,10 +9,13 @@ import (
 	"time"
 
 	coderws "github.com/coder/websocket"
+	"go.uber.org/zap"
 	billingv1 "micro-one-api/api/billing/v1"
 	"micro-one-api/domain/routing"
+	"micro-one-api/domain/upstream/evidence"
 	relaybiz "micro-one-api/internal/biz"
 	"micro-one-api/pkg/jsonx"
+	applogger "micro-one-api/platform/logging"
 )
 
 var errWSRoutingAdmission = errors.New("websocket routing admission failed")
@@ -20,11 +23,14 @@ var errWSRoutingAdmission = errors.New("websocket routing admission failed")
 // Responses carries one active generation on a connection. A subsequent
 // response.create must acquire its own immutable reservation before forwarding.
 type routingWSTurns struct {
-	mu        sync.Mutex
-	first     bool
-	active    *billingv1.ReserveQuotaResponse
-	execution *relaybiz.Channel
-	admit     func(context.Context, []byte) (*billingv1.ReserveQuotaResponse, []byte, error)
+	mu               sync.Mutex
+	first            bool
+	active           *billingv1.ReserveQuotaResponse
+	execution        *relaybiz.Channel
+	responseID       string
+	completed        map[string]struct{}
+	responseConflict bool
+	admit            func(context.Context, []byte) (*billingv1.ReserveQuotaResponse, []byte, error)
 }
 
 func (t *routingWSTurns) beforeWrite(ctx context.Context, kind coderws.MessageType, payload []byte) ([]byte, error) {
@@ -46,6 +52,9 @@ func (t *routingWSTurns) beforeWrite(ctx context.Context, kind coderws.MessageTy
 	if frame.Type != "response.create" {
 		return payload, nil
 	}
+	if len(t.completed) >= evidence.MaxEvents {
+		return nil, fmt.Errorf("%w: open a new websocket for the next response", errWSRoutingAdmission)
+	}
 	if t.active != nil {
 		return nil, fmt.Errorf("%w: previous response still active", errWSRoutingAdmission)
 	}
@@ -63,18 +72,63 @@ func (t *routingWSTurns) hasActive() bool {
 	return t.active != nil
 }
 
-func (t *routingWSTurns) take() *billingv1.ReserveQuotaResponse {
-	r, _ := t.takeExecution()
-	return r
+// acceptResponse is called before evidence, usage, or timing is recorded.
+func (t *routingWSTurns) acceptResponse(eventType, id string, terminal bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, done := t.completed[id]; done {
+		return false
+	}
+	if id == "" && !terminal {
+		return !t.responseConflict
+	}
+	if t.active == nil || t.responseConflict {
+		return false
+	}
+	if t.responseID == "" && id != "" {
+		if terminal || eventType == "response.created" || eventType == "response.in_progress" {
+			t.responseID = id
+		}
+		return t.responseID != ""
+	}
+	if id == "" || id != t.responseID {
+		t.responseConflict = true
+		applogger.Log.Warn("websocket response identity conflict",
+			zap.String("reservation_id", t.active.GetReservationId()),
+			zap.String("event_type", eventType))
+		return false
+	}
+	return true
 }
 
-func (t *routingWSTurns) takeExecution() (*billingv1.ReserveQuotaResponse, *relaybiz.Channel) {
+func (t *routingWSTurns) historyFull() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.completed) >= evidence.MaxEvents
+}
+
+func (t *routingWSTurns) take() *billingv1.ReserveQuotaResponse {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	r := t.active
 	t.active = nil
-	ch := t.execution
 	t.execution = nil
+	t.responseID = ""
+	return r
+}
+
+func (t *routingWSTurns) finishResponse(id string) (*billingv1.ReserveQuotaResponse, *relaybiz.Channel) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.active == nil || t.responseConflict || id == "" || id != t.responseID {
+		return nil, nil
+	}
+	if t.completed == nil {
+		t.completed = make(map[string]struct{}, evidence.MaxEvents)
+	}
+	t.completed[id] = struct{}{}
+	r, ch := t.active, t.execution
+	t.active, t.execution, t.responseID = nil, nil, ""
 	return r, ch
 }
 
