@@ -14,6 +14,7 @@ type requestBudgetKey struct{}
 type requestBudget struct {
 	start             time.Time
 	nonstream, stream time.Duration
+	abort             context.CancelCauseFunc
 	cancel            context.CancelFunc
 	applied           bool
 }
@@ -31,8 +32,10 @@ func (s *HTTPServer) withRequestBudget(next http.Handler) http.Handler {
 		panic(err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		state := &requestBudget{start: time.Now(), nonstream: nonstream, stream: stream}
-		ctx := context.WithValue(r.Context(), requestBudgetKey{}, state)
+		execution, abort := context.WithCancelCause(r.Context())
+		defer abort(nil)
+		state := &requestBudget{start: time.Now(), nonstream: nonstream, stream: stream, abort: abort}
+		ctx := context.WithValue(execution, requestBudgetKey{}, state)
 		trace := requesttrace.FromContext(ctx)
 		if trace.RootRequestID == "" {
 			trace.RootRequestID = w.Header().Get("X-Request-ID")

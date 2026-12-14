@@ -295,6 +295,14 @@ func (s *HTTPServer) reserveQuota(ctx context.Context, userID, requestID string,
 // with the relay pump's cancellation context for the rest of the turn.
 type reservationLeaseParent struct{}
 
+func stopUncoveredExecution(ctx context.Context, id string) {
+	applogger.Log.Error("quota coverage lost; reconcile request", zap.String("reservation_id", id))
+	setRelayObservationResult(ctx, "quota_error")
+	if budget, ok := ctx.Value(requestBudgetKey{}).(*requestBudget); ok && budget.abort != nil {
+		budget.abort(billingclient.ErrReservationLost)
+	}
+}
+
 func (s *HTTPServer) keepReservationActive(ctx context.Context, userID string, r *billingv1.ReserveQuotaResponse) {
 	if r.GetLeaseExpiresAtUnix() == 0 || r.GetExecutionDeliveryVersion() != 0 {
 		return
@@ -309,13 +317,15 @@ func (s *HTTPServer) keepReservationActive(ctx context.Context, userID string, r
 	}
 	go func() {
 		defer cancel()
-		defer s.reservationLeases.Delete(r.GetReservationId())
-		billingclient.KeepReservationActive(leaseCtx, s.billingClient, userID, r)
+		err := billingclient.KeepReservationActive(leaseCtx, s.billingClient, userID, r)
+		if _, active := s.reservationLeases.LoadAndDelete(r.GetReservationId()); active && err != nil && leaseCtx.Err() == nil {
+			stopUncoveredExecution(ctx, r.GetReservationId())
+		}
 	}()
 }
 
 func (s *HTTPServer) stopReservationLease(id string) {
-	if cancel, ok := s.reservationLeases.Load(id); ok {
+	if cancel, ok := s.reservationLeases.LoadAndDelete(id); ok {
 		cancel.(context.CancelFunc)()
 	}
 }
@@ -326,7 +336,7 @@ func (s *HTTPServer) commitQuota(ctx context.Context, reservationID string, actu
 }
 
 func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID string, actualTokens int64, success bool, details ...usageLogInput) (*billingv1.CommitQuotaResponse, error) {
-	defer s.stopReservationLease(reservationID)
+	s.stopReservationLease(reservationID)
 	if value, ok := s.executionAttempts.Load(reservationID); ok && len(details) > 0 {
 		a := value.(*durableAttempt)
 		a.mu.Lock()
@@ -863,7 +873,7 @@ func (s *HTTPServer) reportUsageSemanticVerdict(ctx context.Context, detail usag
 }
 
 func (s *HTTPServer) releaseQuota(ctx context.Context, reservationID, reason string) error {
-	defer s.stopReservationLease(reservationID)
+	s.stopReservationLease(reservationID)
 	if value, ok := s.executionAttempts.Load(reservationID); ok {
 		a := value.(*durableAttempt)
 		a.mu.Lock()

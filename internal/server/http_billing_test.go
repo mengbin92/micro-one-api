@@ -5,10 +5,13 @@ import (
 	stderrors "errors"
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"math"
+	"micro-one-api/platform/billingclient"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
@@ -427,4 +430,18 @@ func TestSessionScopeBeforeReserve(t *testing.T) {
 			t.Fatalf("status=%d reservations=%d", w.Code, len(billing.reserveRequests))
 		}
 	}
+}
+
+func TestExecutionRouteCancelsExpiredHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewHTTPServer(nil, nil, &rawBillingClient{}, nil, nil)
+		h := s.wrapRoute("/v1/responses", executionRoute(relayEndpointResponses, relayExecutionPathLegacy), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.keepReservationActive(r.Context(), "1", &billingv1.ReserveQuotaResponse{ReservationId: "expired", LeaseExpiresAtUnix: time.Now().Add(-time.Second).Unix()})
+			synctest.Wait()
+			if context.Cause(r.Context()) != billingclient.ErrReservationLost {
+				t.Errorf("expired hold left execution active: %v", context.Cause(r.Context()))
+			}
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+	})
 }

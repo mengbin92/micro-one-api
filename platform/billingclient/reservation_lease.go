@@ -2,6 +2,7 @@ package billingclient
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
@@ -11,54 +12,64 @@ import (
 	applogger "micro-one-api/platform/logging"
 )
 
-// KeepReservationActive renews a live ordinary hold until the request ends or
-// Billing closes the lease. The Billing service owns the hard deadline.
-func KeepReservationActive(ctx context.Context, client billingv1.BillingServiceClient, userID string, r *billingv1.ReserveQuotaResponse) {
+var ErrReservationLost = errors.New("quota reservation no longer covers execution")
+
+// KeepReservationActive returns nil on normal cancellation. A closed or
+// unconfirmed expired hold must stop the execution, not just its heartbeat.
+func KeepReservationActive(ctx context.Context, client billingv1.BillingServiceClient, userID string, r *billingv1.ReserveQuotaResponse) (result error) {
 	if r.GetLeaseExpiresAtUnix() == 0 || r.GetExecutionDeliveryVersion() != 0 {
-		return
+		return nil
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			result = ErrReservationLost
 			applogger.Log.Error("quota reservation renewal panic", zap.String("reservation_id", r.GetReservationId()), zap.Any("panic", recovered))
 		}
 	}()
-	request := &billingv1.RenewQuotaReservationRequest{
-		ReservationId: r.GetReservationId(), UserId: userID, RequestId: r.GetRequestId(),
-	}
+	request := &billingv1.RenewQuotaReservationRequest{ReservationId: r.GetReservationId(), UserId: userID, RequestId: r.GetRequestId()}
 	expires := time.Unix(r.GetLeaseExpiresAtUnix(), 0)
 	for ctx.Err() == nil {
 		remaining := time.Until(expires)
 		if remaining <= 0 {
-			return
+			return ErrReservationLost
 		}
-		timer := time.NewTimer(min(time.Minute, remaining/2))
+		delay := min(time.Minute, max(time.Second/4, remaining/2))
+		timer := time.NewTimer(min(remaining, delay))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
+			return nil
 		case <-timer.C:
 		}
-		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if !time.Now().Before(expires) {
+			return ErrReservationLost
+		}
+		attempt, cancel := context.WithTimeout(ctx, min(time.Until(expires), 5*time.Second))
 		lease, err := client.RenewQuotaReservation(attempt, request)
 		cancel()
+		if ctx.Err() != nil {
+			return nil
+		}
 		if err != nil {
-			if ctx.Err() == nil {
-				applogger.Log.Warn("unable to renew quota hold", zap.String("reservation_id", request.GetReservationId()), zap.Error(err))
-			}
+			applogger.Log.Warn("unable to renew quota hold", zap.String("reservation_id", request.ReservationId), zap.Error(err))
 			if kratoserrors.Reason(err) == billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String() {
-				return
-			}
-			// Near expiry, an unconfirmed renewal can no longer be retried
-			// without spinning while the reservation becomes ineligible.
-			if time.Until(expires) < 5*time.Second {
-				return
+				return ErrReservationLost
 			}
 			continue
 		}
 		next := time.Unix(lease.GetLeaseExpiresAtUnix(), 0)
-		if !next.After(expires) && remaining <= time.Minute {
-			return
+		if !next.After(expires) {
+			// The last renewal is capped by Billing's hard deadline.
+			timer := time.NewTimer(time.Until(next))
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-timer.C:
+				return ErrReservationLost
+			}
 		}
 		expires = next
 	}
+	return nil
 }

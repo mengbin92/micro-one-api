@@ -161,10 +161,17 @@ func (s *RelayGrpcService) ChatCompletion(ctx context.Context, req *relayv1.Chat
 			return fmt.Errorf("billing routing snapshot mismatch")
 		}
 
+		ctx, stopExecution := context.WithCancelCause(ctx)
+		defer stopExecution(nil)
+		leaseCtx, stopLease := context.WithCancel(ctx)
+		defer stopLease()
 		if reservation.GetLeaseExpiresAtUnix() != 0 {
-			leaseCtx, stopLease := context.WithCancel(ctx)
-			defer stopLease()
-			go billingclient.KeepReservationActive(leaseCtx, s.billingClient, reserveRequest.GetUserId(), reservation)
+			go func() {
+				if err := billingclient.KeepReservationActive(leaseCtx, s.billingClient, reserveRequest.GetUserId(), reservation); err != nil && leaseCtx.Err() == nil {
+					applogger.Log.Error("quota coverage lost; reconcile request", zap.String("reservation_id", reservation.ReservationId))
+					stopExecution(err)
+				}
+			}()
 		}
 
 		var durable *grpcDurableAttempt
@@ -197,6 +204,10 @@ func (s *RelayGrpcService) ChatCompletion(ctx context.Context, req *relayv1.Chat
 		ctx = relaybiz.WithObservationDelivery(ctx, s.observationDelivery)
 		ctx = relaybiz.WithUsageObservation(ctx, ch, requestID, resolvedModel)
 		resp, err = provider.ChatCompletions(ctx, providerReq)
+		stopLease()
+		if context.Cause(ctx) == billingclient.ErrReservationLost {
+			return relaybiz.MarkPostForwardError(billingclient.ErrReservationLost)
+		}
 		if err != nil {
 			_, _ = s.billingClient.ReleaseQuota(ctx, &billingv1.ReleaseQuotaRequest{
 				ReservationId: reservation.ReservationId,
