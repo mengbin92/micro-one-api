@@ -345,8 +345,8 @@ func TestCommitSubscriptionAbsorbUSD_UsesRemainingWindowForEstimateDelta(t *test
 		Now: func() time.Time { return now },
 	})
 
-	got := uc.commitSubscriptionAbsorbUSD(context.Background(), nil, reservation, 0.1233)
-	assert.InDelta(t, 0.1233, got, 1e-9)
+	got := uc.commitSubscriptionAbsorbAmount(context.Background(), nil, reservation, 1233)
+	assert.EqualValues(t, 1233, got)
 }
 
 func TestCommitSubscriptionAbsorbUSD_FallsBackToReservedWhenWindowFull(t *testing.T) {
@@ -382,8 +382,8 @@ func TestCommitSubscriptionAbsorbUSD_FallsBackToReservedWhenWindowFull(t *testin
 		Now: func() time.Time { return now },
 	})
 
-	got := uc.commitSubscriptionAbsorbUSD(context.Background(), nil, reservation, 0.1233)
-	assert.InDelta(t, 0.1230, got, 1e-9)
+	got := uc.commitSubscriptionAbsorbAmount(context.Background(), nil, reservation, 1233)
+	assert.EqualValues(t, 1230, got)
 }
 
 func TestCommitSubscriptionAbsorbUSD_UnlimitedGroupUsesFullCost(t *testing.T) {
@@ -417,8 +417,8 @@ func TestCommitSubscriptionAbsorbUSD_UnlimitedGroupUsesFullCost(t *testing.T) {
 		Now: func() time.Time { return now },
 	})
 
-	got := uc.commitSubscriptionAbsorbUSD(context.Background(), nil, reservation, 0.1233)
-	assert.InDelta(t, 0.1233, got, 1e-9)
+	got := uc.commitSubscriptionAbsorbAmount(context.Background(), nil, reservation, 1233)
+	assert.EqualValues(t, 1233, got)
 }
 
 // TestReservationLifecycleStates confirms the helper functions

@@ -69,7 +69,7 @@ func (uc *BillingUsecase) recordReservedSubscriptionUsage(ctx context.Context, t
 	return recorder.RecordFrozenUsageInTx(ctx, tx, subscriptionbiz.FrozenWindowCharge{ReservationID: r.ReservationID, SubscriptionID: r.SubscriptionID, QuotaPolicyID: f.PolicyID, DailyWindowStart: r.SubscriptionDailyWindowStart, WeeklyWindowStart: r.SubscriptionWeeklyWindowStart, MonthlyWindowStart: r.SubscriptionMonthlyWindowStart, AccountingUSD: usd * f.RateMultiplier, CreatedAt: now})
 }
 
-func (uc *BillingUsecase) frozenSubscriptionAbsorbUSD(ctx context.Context, tx subscriptionbiz.Tx, r *Reservation, costUSD float64) (float64, error) {
+func (uc *BillingUsecase) frozenSubscriptionAbsorbAmount(ctx context.Context, tx subscriptionbiz.Tx, r *Reservation, cost int64) (int64, error) {
 	if r.SubscriptionID <= 0 {
 		return 0, nil
 	}
@@ -77,8 +77,8 @@ func (uc *BillingUsecase) frozenSubscriptionAbsorbUSD(ctx context.Context, tx su
 	if f == nil || uc.subscription == nil {
 		return 0, ErrRequestSnapshotInvalid
 	}
-	reserved := math.Min(costUSD, r.SubscriptionAmountUSD)
-	if costUSD <= reserved {
+	reserved := min(cost, uc.usdToAmountFloor(r.SubscriptionAmountUSD))
+	if cost <= reserved {
 		return reserved, nil
 	}
 	if err := uc.reservationRepo.LockSubscriptionRow(ctx, tx, r.SubscriptionID); err != nil {
@@ -109,8 +109,8 @@ func (uc *BillingUsecase) frozenSubscriptionAbsorbUSD(ctx context.Context, tx su
 		return 0, err
 	}
 	window := subscriptionbiz.AbsorbableWindow{DailyStart: rolled.DailyWindowStart, WeeklyStart: rolled.WeeklyWindowStart, MonthlyStart: rolled.MonthlyWindowStart, DailyUsageUSD: rolled.DailyUsageUSD, WeeklyUsageUSD: rolled.WeeklyUsageUSD, MonthlyUsageUSD: rolled.MonthlyUsageUSD, DailyLimit: f.DailyLimit, WeeklyLimit: f.WeeklyLimit, MonthlyLimit: f.MonthlyLimit, FrozenDailyAccountingUSD: d, FrozenWeeklyAccountingUSD: w, FrozenMonthlyAccountingUSD: m}
-	available := subscriptionbiz.ComputeAbsorbablePure(window, f.RateMultiplier, 0).AbsorbableUSD
-	return math.Min(costUSD, math.Max(reserved, available)), nil
+	available := subscriptionbiz.ComputeAbsorbablePure(window, f.RateMultiplier, 0).AmountUnits(cost, AmountScale)
+	return max(reserved, available), nil
 }
 
 // RequestSnapshot is the v2 reserve-time evidence. PricingSnapshot v1 remains

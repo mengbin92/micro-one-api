@@ -62,3 +62,21 @@ func TestComputeAbsorbablePure_FullyConsumed(t *testing.T) {
 	}, 1.0, 0.0)
 	assert.Equal(t, 0.0, r.AbsorbableUSD)
 }
+
+func TestAbsorbableFixedPointAtBindingQuota(t *testing.T) {
+	for _, tc := range []struct {
+		limit, used, frozen, rate float64
+		want                      int64
+	}{
+		{0.0209, 0, 0, 1, 209},
+		{0.0625, 0, 0, 1, 625},
+		{0.15, 0.1, 0.0082, 2, 209},
+		{0.15, 0.1, 0.00821, 2, 208},
+		{0.15, 0.1, 0.00819, 2, 209},
+	} {
+		window := AbsorbableWindow{DailyLimit: &tc.limit, DailyUsageUSD: tc.used, FrozenDailyAccountingUSD: tc.frozen}
+		if amount := ComputeAbsorbablePure(window, tc.rate, 0).AmountUnits(1000, 10000); amount != tc.want {
+			t.Errorf("limit %g used %g frozen %g rate %g: got %d, want %d", tc.limit, tc.used, tc.frozen, tc.rate, amount, tc.want)
+		}
+	}
+}

@@ -433,3 +433,18 @@ func TestFixedKeysFreezeSeparateBillingGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestPartialSubscriptionChargeUsesExactAmount(t *testing.T) {
+	t.Setenv("BILLING_REQUEST_SNAPSHOT_V2", "true")
+	db := testutil.RoutingContextDB(t, "sqlite")
+	uc, _, _, _, _ := snapshotBillingFixture(t, db, true, 1, 0.0209)
+	ctx := t.Context()
+	r, err := uc.ReserveQuota(ctx, "7001", "partial-subscription", 1000, "m", "1", 0, requestContext())
+	require.NoError(t, err)
+	require.EqualValues(t, 791, r.BalanceAmount)
+	cost, _, split, err := uc.CommitQuotaWithUsageAndSplit(ctx, r.ReservationID, 1000, true, biz.LedgerUsage{PromptTokens: 1000})
+	require.NoError(t, err)
+	require.EqualValues(t, 1000, cost)
+	require.EqualValues(t, 791, split.BalanceCost)
+	require.EqualValues(t, 209, split.SubscriptionCost)
+}

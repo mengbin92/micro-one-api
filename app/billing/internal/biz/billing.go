@@ -16,6 +16,7 @@ import (
 
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 
 	billingdomain "micro-one-api/domain/billing"
@@ -299,14 +300,14 @@ func (uc *BillingUsecase) amountToUSD(amount int64) float64 {
 // usdToAmountFloor converts USD into the wallet's fixed-point amount, flooring
 // partial units so the subscription side never absorbs more than its limit.
 func (uc *BillingUsecase) usdToAmountFloor(usd float64) int64 {
-	if usd <= 0 {
+	if usd <= 0 || math.IsNaN(usd) {
 		return 0
 	}
-	v := math.Floor(usd * float64(AmountScale))
-	if v > math.MaxInt64 {
+	if math.IsInf(usd, 1) {
 		return math.MaxInt64
 	}
-	return int64(v)
+	amount := decimal.NewFromFloat(usd).Mul(decimal.NewFromInt(AmountScale))
+	return decimal.Min(amount, decimal.NewFromInt(math.MaxInt64)).IntPart()
 }
 
 func (uc *BillingUsecase) ReserveQuota(ctx context.Context, userID, requestID string, estimatedTokens int64, model, channelID string, subscriptionAccountID int64, contexts ...*routing.ResolvedRoutingContext) (*Reservation, error) {
@@ -636,8 +637,6 @@ func (uc *BillingUsecase) reserveQuotaDualTrack(
 		if multiplier <= 0 {
 			multiplier = 1.0
 		}
-		// Cost is a fixed-point amount; convert to USD for the absorber check.
-		costUSD := uc.amountToUSD(cost)
 
 		now := uc.Now()
 		rolled := subscriptionbiz.RollUsageWindowsPure(lockedSub, now.Unix())
@@ -659,25 +658,8 @@ func (uc *BillingUsecase) reserveQuotaDualTrack(
 			FrozenWeeklyAccountingUSD:  frozenWeeklyUSD,
 			FrozenMonthlyAccountingUSD: frozenMonthlyUSD,
 		}
-		absorbResult := subscriptionbiz.ComputeAbsorbablePure(window, multiplier, 0)
-		absorbUSD := costUSD
-		if absorbUSD > absorbResult.AbsorbableUSD {
-			absorbUSD = absorbResult.AbsorbableUSD
-		}
-		if absorbUSD < 0 {
-			absorbUSD = 0
-		}
-		// Preserve the original fixed-point amount when the subscription absorbs
-		// the full request. Converting amount -> USD -> amount and flooring can
-		// lose one unit to float64 representation (for example 209 becomes
-		// 208), which would incorrectly require a non-zero wallet balance.
-		subscriptionAmount := cost
-		if absorbUSD < costUSD {
-			subscriptionAmount = uc.usdToAmountFloor(absorbUSD)
-		}
-		if subscriptionAmount > cost {
-			subscriptionAmount = cost
-		}
+		subscriptionAmount := subscriptionbiz.ComputeAbsorbablePure(window, multiplier, 0).AmountUnits(cost, AmountScale)
+		absorbUSD := uc.amountToUSD(subscriptionAmount)
 		balanceAmount := cost - subscriptionAmount
 		if snapshot != nil && snapshot.BillingMode == routing.SubscriptionOnly && balanceAmount > 0 {
 			return ErrSubscriptionQuotaInsufficient
@@ -727,7 +709,7 @@ func (uc *BillingUsecase) reserveQuotaDualTrack(
 				return err
 			}
 			r.SubscriptionAmountUSD = uc.amountToUSD(subscriptionAmount)
-			accounting := r.SubscriptionAmountUSD * multiplier
+			accounting, _ := decimal.NewFromFloat(r.SubscriptionAmountUSD).Mul(decimal.NewFromFloat(multiplier)).Float64()
 			r.SubscriptionAccountingUSD = &accounting
 		}
 		if err := uc.reservationRepo.CreateReservationInTx(ctx, tx, r); err != nil {
@@ -1141,28 +1123,16 @@ func (uc *BillingUsecase) commitQuotaDualTrack(ctx context.Context, reservationI
 		// estimate. At commit time the actual usage may be slightly higher, so while
 		// holding the subscription row lock we let remaining subscription capacity
 		// absorb the delta before falling back to wallet balance.
-		costUSD := uc.amountToUSD(actualCost)
-		var actualAbsorbUSD float64
+		var actualSubscriptionAmount int64
 		if reservation.RequestSnapshot != nil {
-			actualAbsorbUSD, err = uc.frozenSubscriptionAbsorbUSD(ctx, tx, reservation, costUSD)
+			actualSubscriptionAmount, err = uc.frozenSubscriptionAbsorbAmount(ctx, tx, reservation, actualCost)
 			if err != nil {
 				return err
 			}
 		} else {
-			actualAbsorbUSD = uc.commitSubscriptionAbsorbUSD(ctx, tx, reservation, costUSD)
+			actualSubscriptionAmount = uc.commitSubscriptionAbsorbAmount(ctx, tx, reservation, actualCost)
 		}
-		var actualSubscriptionAmount int64
-		if actualAbsorbUSD >= costUSD {
-			actualSubscriptionAmount = actualCost
-		} else {
-			actualSubscriptionAmount = uc.usdToAmountFloor(actualAbsorbUSD)
-		}
-		if actualSubscriptionAmount > actualCost {
-			actualSubscriptionAmount = actualCost
-		}
-		if reservation.RequestSnapshot != nil {
-			actualAbsorbUSD = uc.amountToUSD(actualSubscriptionAmount)
-		}
+		actualAbsorbUSD := uc.amountToUSD(actualSubscriptionAmount)
 		actualBalanceAmount := actualCost - actualSubscriptionAmount
 		if actualBalanceAmount < 0 {
 			actualBalanceAmount = 0
@@ -1341,35 +1311,28 @@ func (uc *BillingUsecase) commitQuotaDualTrack(ctx context.Context, reservationI
 	return result, nil
 }
 
-func (uc *BillingUsecase) commitSubscriptionAbsorbUSD(ctx context.Context, tx subscriptionbiz.Tx, reservation *Reservation, costUSD float64) float64 {
-	if uc == nil || reservation == nil || costUSD <= 0 {
+func (uc *BillingUsecase) commitSubscriptionAbsorbAmount(ctx context.Context, tx subscriptionbiz.Tx, reservation *Reservation, cost int64) int64 {
+	if cost <= 0 || reservation == nil || reservation.SubscriptionID <= 0 {
 		return 0
 	}
-	reservedUSD := reservation.SubscriptionAmountUSD
-	if reservedUSD < 0 {
-		reservedUSD = 0
-	}
-	absorbUSD := costUSD
-	if absorbUSD > reservedUSD {
-		absorbUSD = reservedUSD
-	}
-	if costUSD <= absorbUSD || reservation.SubscriptionID <= 0 || uc.subscription == nil || uc.reservationRepo == nil {
-		return absorbUSD
+	absorb := min(cost, uc.usdToAmountFloor(reservation.SubscriptionAmountUSD))
+	if absorb == cost || uc.subscription == nil || uc.reservationRepo == nil {
+		return absorb
 	}
 	parsedUserID, err := strconv.ParseInt(reservation.UserID, 10, 64)
 	if err != nil {
-		return absorbUSD
+		return absorb
 	}
 	if err := uc.reservationRepo.LockSubscriptionRow(ctx, tx, reservation.SubscriptionID); err != nil {
-		return absorbUSD
+		return absorb
 	}
 	subscription, err := uc.subscription.GetActiveSubscriptionForUserInTx(ctx, tx, parsedUserID)
 	if err != nil || subscription == nil || subscription.ID != reservation.SubscriptionID {
-		return absorbUSD
+		return absorb
 	}
 	group, err := uc.subscription.GetGroupForSubscriptionInTx(ctx, tx, subscription)
 	if err != nil || group == nil {
-		return absorbUSD
+		return absorb
 	}
 	multiplier := group.RateMultiplier
 	if multiplier <= 0 {
@@ -1381,7 +1344,7 @@ func (uc *BillingUsecase) commitSubscriptionAbsorbUSD(ctx context.Context, tx su
 	// at the current group multiplier mis-counts them after a multiplier change.
 	frozenDailyUSD, frozenWeeklyUSD, frozenMonthlyUSD, err := uc.frozenAccounting(ctx, tx, reservation.UserID, reservation.SubscriptionID, rolled.DailyWindowStart, rolled.WeeklyWindowStart, rolled.MonthlyWindowStart, multiplier, false)
 	if err != nil {
-		return absorbUSD
+		return absorb
 	}
 	window := subscriptionbiz.AbsorbableWindow{
 		DailyStart:                 rolled.DailyWindowStart,
@@ -1397,17 +1360,8 @@ func (uc *BillingUsecase) commitSubscriptionAbsorbUSD(ctx context.Context, tx su
 		FrozenWeeklyAccountingUSD:  frozenWeeklyUSD,
 		FrozenMonthlyAccountingUSD: frozenMonthlyUSD,
 	}
-	maxAbsorbUSD := subscriptionbiz.ComputeAbsorbablePure(window, multiplier, 0).AbsorbableUSD
-	if maxAbsorbUSD < reservedUSD {
-		maxAbsorbUSD = reservedUSD
-	}
-	if maxAbsorbUSD > costUSD {
-		maxAbsorbUSD = costUSD
-	}
-	if maxAbsorbUSD < absorbUSD {
-		return absorbUSD
-	}
-	return maxAbsorbUSD
+	available := subscriptionbiz.ComputeAbsorbablePure(window, multiplier, 0).AmountUnits(cost, AmountScale)
+	return max(absorb, available)
 }
 
 func (uc *BillingUsecase) RenewQuotaReservation(ctx context.Context, id, userID, requestID string) (time.Time, error) {

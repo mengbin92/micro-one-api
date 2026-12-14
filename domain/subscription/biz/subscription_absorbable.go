@@ -1,6 +1,9 @@
 package biz
 
-import "math"
+import (
+	"github.com/shopspring/decimal"
+	"math"
+)
 
 // AbsorbableWindow captures the rolled state of a subscription's rolling
 // window plus the matching group limits. It is the input to the
@@ -24,9 +27,7 @@ type AbsorbableWindow struct {
 }
 
 // AbsorbableResult is the output of ComputeAbsorbablePure. The values are
-// in the original (un-multiplied) USD because the caller is responsible
-// for converting reservation.SubscriptionAmountUSD into the wallet's
-// fixed-point amount via usdToAmountFloor.
+// in the original (un-multiplied) USD. Use AmountUnits for wallet calculations.
 type AbsorbableResult struct {
 	// AbsorbableUSD is the maximum cost (in original USD) the next
 	// request can absorb against the subscription without exceeding
@@ -42,6 +43,8 @@ type AbsorbableResult struct {
 	// Multiplier is the rate multiplier that was applied; reported
 	// back so callers can avoid recomputing it.
 	Multiplier float64
+	remaining  *decimal.Decimal
+	rate       decimal.Decimal
 }
 
 // ComputeAbsorbablePure calculates the maximum USD (original, pre-
@@ -75,50 +78,46 @@ func ComputeAbsorbablePure(window AbsorbableWindow, rateMultiplier float64, froz
 		frozenWeekly = window.FrozenWeeklyAccountingUSD
 		frozenMonthly = window.FrozenMonthlyAccountingUSD
 	}
-	remainingAccounting := func(limit *float64, usage float64, frozen float64) float64 {
-		if limit == nil {
-			// nil limit means "no cap"; use +Inf so this dimension
-			// never constrains the result.
+	if math.IsNaN(multiplier) || math.IsInf(multiplier, 0) {
+		return AbsorbableResult{remaining: new(decimal.Zero), rate: decimal.NewFromInt(1)}
+	}
+	result := AbsorbableResult{AbsorbableUSD: math.Inf(1), Multiplier: multiplier, rate: decimal.NewFromFloat(multiplier)}
+	remainingAccounting := func(limit *float64, usage, frozen float64) float64 {
+		if limit == nil || math.IsInf(*limit, 1) {
 			return math.Inf(1)
 		}
-		return *limit - usage - frozen
+		remaining := decimal.Zero
+		if !math.IsNaN(*limit) && !math.IsInf(*limit, 0) && !math.IsNaN(usage) &&
+			!math.IsInf(usage, 0) && !math.IsNaN(frozen) && !math.IsInf(frozen, 0) {
+			remaining = decimal.Max(decimal.Zero,
+				decimal.NewFromFloat(*limit).Sub(decimal.NewFromFloat(usage)).Sub(decimal.NewFromFloat(frozen)))
+		}
+		if result.remaining == nil || remaining.LessThan(*result.remaining) {
+			result.remaining = &remaining
+		}
+		value, _ := remaining.Float64()
+		return value
 	}
-	dailyRem := remainingAccounting(window.DailyLimit, window.DailyUsageUSD, frozenDaily)
-	weeklyRem := remainingAccounting(window.WeeklyLimit, window.WeeklyUsageUSD, frozenWeekly)
-	monthlyRem := remainingAccounting(window.MonthlyLimit, window.MonthlyUsageUSD, frozenMonthly)
-	if dailyRem < 0 {
-		dailyRem = 0
+	result.DailyRemainingAccounting = remainingAccounting(window.DailyLimit, window.DailyUsageUSD, frozenDaily)
+	result.WeeklyRemainingAccounting = remainingAccounting(window.WeeklyLimit, window.WeeklyUsageUSD, frozenWeekly)
+	result.MonthlyRemainingAccounting = remainingAccounting(window.MonthlyLimit, window.MonthlyUsageUSD, frozenMonthly)
+	if result.remaining != nil {
+		result.AbsorbableUSD, _ = result.remaining.Div(result.rate).Float64()
 	}
-	if weeklyRem < 0 {
-		weeklyRem = 0
+	return result
+
+}
+
+// AmountUnits floors the window's remaining quota in fixed-point amount units.
+func (r AbsorbableResult) AmountUnits(cost, scale int64) int64 {
+	if cost <= 0 || scale <= 0 {
+		return 0
 	}
-	if monthlyRem < 0 {
-		monthlyRem = 0
+	if r.remaining == nil {
+		return cost
 	}
-	// The strictest of the three dimensions governs. Inf is preserved
-	// for "no cap" so min(unlimited, X) == X.
-	minRem := dailyRem
-	if weeklyRem < minRem {
-		minRem = weeklyRem
-	}
-	if monthlyRem < minRem {
-		minRem = monthlyRem
-	}
-	// Preserve +Inf when every dimension is uncapped. AbsorbableUSD is the
-	// maximum the subscription can absorb, so zero would be indistinguishable
-	// from a fully consumed subscription and force every caller to special-case
-	// the three nil limits.
-	absorbable := minRem / multiplier
-	if absorbable < 0 {
-		absorbable = 0
-	}
-	return AbsorbableResult{
-		AbsorbableUSD:              absorbable,
-		DailyRemainingAccounting:   dailyRem,
-		WeeklyRemainingAccounting:  weeklyRem,
-		MonthlyRemainingAccounting: monthlyRem,
-		Multiplier:                 multiplier,
-	}
+	amount, _ := r.remaining.Mul(decimal.NewFromInt(scale)).QuoRem(r.rate, 0)
+	return decimal.Min(amount, decimal.NewFromInt(cost)).IntPart()
 }
 
 // RollUsageWindowsPure is a thin wrapper around RollUsageWindows for use

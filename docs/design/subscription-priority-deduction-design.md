@@ -623,3 +623,9 @@ ReservationStatusReleasing  = "releasing"   // 新增中间态
 | mixed ledger 拆两条但 reference_id 幂等键冲突 | High | 5.3 改为新增 `ledger_dedupe_key` 唯一键，格式 `{reservation_id}:{type}:{cost_source}`；`reference_id` 仅查询 |
 | committing/releasing 中间态与单事务不可见语义矛盾 | Medium | 5.4/6 改为中间态只在事务内短暂存在；cleanup 只扫超时 reserved |
 | 舍入公式仍混用 `usdToQuota` / ceil / floor | Medium | 5.1 统一公式：订阅承担 quota 用 floor，余额预扣/结算用整数 quota 差额和 `max(0, ...)` |
+
+### 固定点分摊取整
+
+预扣和结算按最紧窗口计算可抵扣额。限额、已用及冻结值转为十进制后
+再相减，除以倍率后向下折算为钱包整数单位，最多吸收本次总额。
+钱包承担剩余的整数单位。冻结快照仍采用预扣时的订阅倍率和窗口。
