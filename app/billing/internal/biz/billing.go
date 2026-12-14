@@ -460,7 +460,7 @@ func (uc *BillingUsecase) ReserveQuota(ctx context.Context, userID, requestID st
 		}
 		reservationID := generateReservationID()
 		now := uc.Now()
-		expiredAt := now.Add(5 * time.Minute)
+		expiredAt := now.Add(ReservationLeaseTTL)
 		reservation := &Reservation{
 			RootRequestID:         requesttrace.FromContext(ctx).RootRequestID,
 			AttemptNumber:         requesttrace.FromContext(ctx).Number,
@@ -696,7 +696,7 @@ func (uc *BillingUsecase) reserveQuotaDualTrack(
 		}
 		reservationID := generateReservationID()
 		nowTime := uc.Now()
-		expiredAt := nowTime.Add(5 * time.Minute)
+		expiredAt := nowTime.Add(ReservationLeaseTTL)
 		r := &Reservation{
 			RootRequestID:                  requesttrace.FromContext(ctx).RootRequestID,
 			AttemptNumber:                  requesttrace.FromContext(ctx).Number,
@@ -1104,11 +1104,7 @@ func (uc *BillingUsecase) commitQuotaDualTrack(ctx context.Context, reservationI
 				result, err = uc.committedResult(ctx, tx, reservation, withSplit)
 				return err
 			case ReservationStatusReleased, ReservationStatusExpired:
-				if usage.UsageContractVersion == 2 || usage.ActualAudioUnits != 0 {
-					return ErrSettlementReservationClosed
-				}
-				result = CommitResult{RefundAmount: reservation.Amount}
-				return nil
+				return ErrSettlementReservationClosed
 			}
 			return errors.Join(ErrReservationCommitted, ErrReservationReleased)
 		}
@@ -1412,6 +1408,14 @@ func (uc *BillingUsecase) commitSubscriptionAbsorbUSD(ctx context.Context, tx su
 		return absorbUSD
 	}
 	return maxAbsorbUSD
+}
+
+func (uc *BillingUsecase) RenewQuotaReservation(ctx context.Context, id, userID, requestID string) (time.Time, error) {
+	repo, ok := uc.reservationRepo.(ReservationLeaseRepo)
+	if !ok {
+		return time.Time{}, ErrSettlementReceiptUnavailable
+	}
+	return repo.RenewReservationLease(ctx, id, userID, requestID, uc.Now())
 }
 
 func (uc *BillingUsecase) ReleaseQuota(ctx context.Context, reservationID, reason string) error {

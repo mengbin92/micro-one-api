@@ -6,6 +6,15 @@ import (
 	"time"
 )
 
+const (
+	ReservationLeaseTTL     = 5 * time.Minute
+	ReservationLeaseMaximum = 2 * time.Hour
+)
+
+type ReservationLeaseRepo interface {
+	RenewReservationLease(ctx context.Context, id, userID, requestID string, now time.Time) (time.Time, error)
+}
+
 // ReservationExpiryGuard rechecks expiry and durable intake under the same
 // row lock used by settlement, including candidates selected before intake.
 type ReservationExpiryGuard interface {

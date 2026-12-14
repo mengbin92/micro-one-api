@@ -272,3 +272,27 @@ func TestSettlementIntakeCorruptionCannotReachFinancialWorker(t *testing.T) {
 	require.Equal(t, "invalid", row.Status)
 	require.NotEmpty(t, row.LastError)
 }
+
+func TestReservationLeasePreventsStaleExpiry(t *testing.T) {
+	ctx := context.Background()
+	d := settlementIntakeDB(t)
+	intakeReservation(t, d, biz.ReservationStatusReserved)
+	repo := NewReservationRepo(d)
+	r, err := repo.GetReservation(ctx, intakeTask().ReservationID)
+	require.NoError(t, err)
+	start := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, d.db.Model(&reservationModel{}).Where("reservation_id = ?", r.ReservationID).
+		Updates(map[string]any{"created_at": start, "expired_at": start.Add(biz.ReservationLeaseTTL)}).Error)
+	next, err := repo.(biz.ReservationLeaseRepo).RenewReservationLease(ctx, r.ReservationID, r.UserID, r.RequestID, start.Add(4*time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, start.Add(9*time.Minute), next)
+	require.NoError(t, d.db.Transaction(func(tx *gorm.DB) error {
+		won, err := repo.(biz.ReservationExpiryGuard).CASExpiredReservationStatus(ctx, &gormTx{db: tx}, r.ReservationID, start.Add(6*time.Minute))
+		require.False(t, won)
+		return err
+	}))
+	_, err = repo.(biz.ReservationLeaseRepo).RenewReservationLease(ctx, r.ReservationID, r.UserID, r.RequestID, start.Add(10*time.Minute))
+	require.ErrorIs(t, err, biz.ErrSettlementReservationClosed)
+	_, err = repo.(biz.ReservationLeaseRepo).RenewReservationLease(ctx, r.ReservationID, "other", r.RequestID, start.Add(6*time.Minute))
+	require.ErrorIs(t, err, biz.ErrReservationNotFound)
+}

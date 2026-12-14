@@ -43,6 +43,7 @@ type HTTPServer struct {
 	executionDelivery   *relaybiz.ExecutionDelivery
 	observationDelivery *relaybiz.ObservationDelivery
 	executionAttempts   sync.Map
+	reservationLeases   sync.Map
 	identityClient      identityv1.IdentityServiceClient
 	channelClient       channelv1.ChannelServiceClient
 	billingClient       billingv1.BillingServiceClient

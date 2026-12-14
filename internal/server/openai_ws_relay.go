@@ -551,7 +551,7 @@ func relayOpenAIWSFrames(
 		}
 		if opts.beforeWriteUp != nil {
 			var err error
-			payload, err = opts.beforeWriteUp(turnCtx, msgType, payload)
+			payload, err = opts.beforeWriteUp(context.WithValue(turnCtx, reservationLeaseParent{}, relayCtx), msgType, payload)
 			if err != nil {
 				return err
 			}

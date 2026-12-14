@@ -25,6 +25,7 @@ import (
 	"micro-one-api/pkg/safecast"
 	applogger "micro-one-api/platform/logging"
 	"micro-one-api/platform/metrics"
+	"micro-one-api/platform/security/serviceidentity"
 
 	"go.uber.org/zap"
 
@@ -188,6 +189,10 @@ func (s *BillingService) ReserveQuota(ctx context.Context, req *billingv1.Reserv
 		SubscriptionId:             reservation.SubscriptionID,
 		BalanceAmount:              reservation.BalanceAmount,
 	}
+	if reservation.IsReserved() && req.ExecutionDeliveryVersion == 0 && !reservation.ExpiredAt.IsZero() {
+		resp.LeaseExpiresAtUnix = reservation.ExpiredAt.Unix()
+	}
+
 	if snapshot := reservation.RequestSnapshot; snapshot != nil {
 		if snapshot.ServiceTier != nil {
 			resp.ServiceTierPricingVersion = 1
@@ -333,6 +338,9 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 			}, nil
 		}
 		if err := s.asyncUc.Settle(ctx, task); err != nil {
+			if errors.Is(err, biz.ErrSettlementReservationClosed) {
+				return nil, biz.ErrSettlementReservationClosed
+			}
 			return &billingv1.CommitQuotaResponse{Success: false, ErrorMessage: fmt.Sprintf("async settlement not accepted: %v", err)}, nil
 		}
 		return &billingv1.CommitQuotaResponse{
@@ -352,6 +360,9 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	committedAmount, refundAmount, result, err := s.uc.CommitQuotaWithUsageAndSplit(ctx, req.ReservationId, req.ActualTokens, req.Success, usage)
 	if metrics.BillingCommitDuration != nil {
 		metrics.BillingCommitDuration.WithLabelValues("sync").Observe(time.Since(commitStart).Seconds())
+	}
+	if errors.Is(err, biz.ErrSettlementReservationClosed) {
+		return nil, biz.ErrSettlementReservationClosed
 	}
 	if errors.Is(err, biz.ErrSettlementReceiptUnavailable) {
 		// Receipt or reservation storage could not confirm the outcome.
@@ -379,6 +390,20 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 		SubscriptionCost: result.SubscriptionCost,
 		BalanceCost:      result.BalanceCost,
 	}, nil
+}
+
+func (s *BillingService) RenewQuotaReservation(ctx context.Context, req *billingv1.RenewQuotaReservationRequest) (*billingv1.RenewQuotaReservationResponse, error) {
+	if !serviceidentity.HasSystemCapability(ctx, billingv1.BillingService_RenewQuotaReservation_FullMethodName) {
+		return nil, authorization.ErrDenied
+	}
+	if req.GetReservationId() == "" || req.GetUserId() == "" || req.GetRequestId() == "" || len(req.GetRequestId()) > 128 {
+		return nil, biz.ErrRoutingContextInvalid
+	}
+	expires, err := s.uc.RenewQuotaReservation(ctx, req.GetReservationId(), req.GetUserId(), req.GetRequestId())
+	if err != nil {
+		return nil, err
+	}
+	return &billingv1.RenewQuotaReservationResponse{LeaseExpiresAtUnix: expires.Unix()}, nil
 }
 
 func (s *BillingService) ReleaseQuota(ctx context.Context, req *billingv1.ReleaseQuotaRequest) (*billingv1.ReleaseQuotaResponse, error) {

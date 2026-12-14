@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"go.uber.org/zap"
 
 	billingv1 "micro-one-api/api/billing/v1"
@@ -278,8 +279,62 @@ func (s *HTTPServer) reserveQuota(ctx context.Context, userID, requestID string,
 		}
 		return nil, err
 	}
+	s.keepReservationActive(ctx, userID, resp)
 	recordRelayQuotaOutcome(ctx, "reserve_success")
 	return resp, nil
+}
+
+// The WebSocket write context ends after response.create is sent. Renew
+// with the relay pump's cancellation context for the rest of the turn.
+type reservationLeaseParent struct{}
+
+func (s *HTTPServer) keepReservationActive(ctx context.Context, userID string, r *billingv1.ReserveQuotaResponse) {
+	if r.GetLeaseExpiresAtUnix() == 0 || r.GetExecutionDeliveryVersion() != 0 {
+		return
+	}
+	if parent, ok := ctx.Value(reservationLeaseParent{}).(context.Context); ok {
+		ctx = parent
+	}
+	leaseCtx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	if _, exists := s.reservationLeases.LoadOrStore(r.GetReservationId(), context.CancelFunc(cancel)); exists {
+		cancel()
+		return
+	}
+	go func() {
+		defer cancel()
+		defer s.reservationLeases.Delete(r.GetReservationId())
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		expires := time.Unix(r.GetLeaseExpiresAtUnix(), 0)
+		for {
+			select {
+			case <-leaseCtx.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(leaseCtx, 5*time.Second)
+				lease, err := s.billingClient.RenewQuotaReservation(ctx, &billingv1.RenewQuotaReservationRequest{
+					ReservationId: r.GetReservationId(), UserId: userID, RequestId: r.GetRequestId(),
+				})
+				cancel()
+				if err != nil {
+					if leaseCtx.Err() == nil {
+						applogger.Log.Warn("unable to renew quota hold", zap.String("reservation_id", r.GetReservationId()), zap.Error(err))
+					}
+					if kratoserrors.Reason(err) == billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String() || !time.Now().Before(expires) {
+						return
+					}
+					continue
+				}
+				expires = time.Unix(lease.GetLeaseExpiresAtUnix(), 0)
+			}
+		}
+	}()
+}
+
+func (s *HTTPServer) stopReservationLease(id string) {
+	if cancel, ok := s.reservationLeases.Load(id); ok {
+		cancel.(context.CancelFunc)()
+	}
 }
 
 func (s *HTTPServer) commitQuota(ctx context.Context, reservationID string, actualTokens int64, success bool, details ...usageLogInput) error {
@@ -288,6 +343,7 @@ func (s *HTTPServer) commitQuota(ctx context.Context, reservationID string, actu
 }
 
 func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID string, actualTokens int64, success bool, details ...usageLogInput) (*billingv1.CommitQuotaResponse, error) {
+	defer s.stopReservationLease(reservationID)
 	if value, ok := s.executionAttempts.Load(reservationID); ok && len(details) > 0 {
 		a := value.(*durableAttempt)
 		a.mu.Lock()
@@ -486,6 +542,9 @@ func (s *HTTPServer) commitQuotaRPCWithRetry(ctx context.Context, req *billingv1
 			return resp, nil
 		}
 		lastErr = err
+		if kratoserrors.Reason(err) == billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String() {
+			break
+		}
 		if attempt == relayCommitMaxAttempts-1 {
 			break
 		}
@@ -803,6 +862,7 @@ func (s *HTTPServer) reportUsageSemanticVerdict(ctx context.Context, detail usag
 }
 
 func (s *HTTPServer) releaseQuota(ctx context.Context, reservationID, reason string) error {
+	defer s.stopReservationLease(reservationID)
 	if value, ok := s.executionAttempts.Load(reservationID); ok {
 		a := value.(*durableAttempt)
 		a.mu.Lock()

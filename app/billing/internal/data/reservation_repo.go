@@ -10,6 +10,7 @@ import (
 
 	"micro-one-api/app/billing/internal/biz"
 	"micro-one-api/pkg/jsonx"
+	"micro-one-api/platform/database/authzquery"
 	applogger "micro-one-api/platform/logging"
 	"micro-one-api/platform/metrics"
 
@@ -181,6 +182,44 @@ func (r *reservationRepo) CASReservationStatus(ctx context.Context, tx subscript
 		return false, res.Error
 	}
 	return res.RowsAffected > 0, nil
+}
+
+func (r *reservationRepo) RenewReservationLease(ctx context.Context, id, userID, requestID string, now time.Time) (time.Time, error) {
+	var expires time.Time
+	err := authzquery.RunInTx(ctx, r.data.db, 3, func(ctx context.Context, db *gorm.DB) error {
+		rsv, err := r.GetReservationInTx(ctx, &gormTx{db: db}, id)
+		if err != nil {
+			return err
+		}
+		if rsv.UserID != userID || rsv.RequestID != requestID {
+			return biz.ErrReservationNotFound
+		}
+		if !rsv.IsReserved() || !rsv.ExpiredAt.After(now) || (rsv.RequestSnapshot != nil && rsv.RequestSnapshot.Execution != nil) {
+			return biz.ErrSettlementReservationClosed
+		}
+		expires = now.Add(biz.ReservationLeaseTTL)
+		if deadline := rsv.CreatedAt.Add(biz.ReservationLeaseMaximum); expires.After(deadline) {
+			expires = deadline
+		}
+		if !expires.After(now) {
+			return biz.ErrSettlementReservationClosed
+		}
+		if !expires.After(rsv.ExpiredAt) {
+			expires = rsv.ExpiredAt
+			return nil
+		}
+		result := db.WithContext(ctx).Model(&reservationModel{}).
+			Where("reservation_id = ? AND status = ? AND expired_at > ?", id, biz.ReservationStatusReserved, now).
+			Update("expired_at", expires)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return biz.ErrSettlementReservationClosed
+		}
+		return nil
+	})
+	return expires, err
 }
 
 func (r *reservationRepo) CASExpiredReservationStatus(ctx context.Context, tx subscriptionbiz.Tx, id string, now time.Time) (bool, error) {

@@ -214,6 +214,7 @@ var rpcPolicies = map[string]RPCPolicy{
 	"/api.billing.v1.BillingService/ListRequestAttempts":                     {Owner: "billing", UserCallers: []string{"admin"}, SystemCallers: []string{"relay"}},
 	"/api.billing.v1.BillingService/ListWriteAudits":                         {Owner: "billing", UserCallers: []string{}, SystemCallers: []string{"admin"}},
 	"/api.billing.v1.BillingService/CommitQuota":                             {Owner: "billing", UserCallers: []string{}, SystemCallers: []string{"relay"}},
+	"/api.billing.v1.BillingService/RenewQuotaReservation":                   {Owner: "billing", SystemCallers: []string{"relay"}},
 	"/api.billing.v1.BillingService/ReleaseQuota":                            {Owner: "billing", UserCallers: []string{}, SystemCallers: []string{"relay"}},
 	"/api.billing.v1.BillingService/GetAccountSnapshot":                      {Owner: "billing", UserCallers: []string{"admin"}, SystemCallers: []string{"relay", "identity"}},
 	"/api.billing.v1.BillingService/TopUpQuota":                              {Owner: "billing", UserCallers: []string{"admin"}, SystemCallers: []string{}},

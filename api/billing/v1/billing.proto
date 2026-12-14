@@ -43,6 +43,9 @@ service BillingService {
  rpc ListWriteAudits(ListWriteAuditsRequest) returns (ListWriteAuditsResponse);
   rpc CommitQuota(CommitQuotaRequest) returns (CommitQuotaResponse);
   rpc ReleaseQuota(ReleaseQuotaRequest) returns (ReleaseQuotaResponse);
+  // Keeps a live ordinary Relay request's hold until the earlier of the next
+  // five-minute lease expiry and the two-hour hard deadline.
+  rpc RenewQuotaReservation(RenewQuotaReservationRequest) returns (RenewQuotaReservationResponse);
   rpc GetAccountSnapshot(GetAccountSnapshotRequest) returns (GetAccountSnapshotResponse);
   rpc TopUpQuota(TopUpQuotaRequest) returns (TopUpQuotaResponse);
   rpc PurchaseSubscription(PurchaseSubscriptionRequest) returns (PurchaseSubscriptionResponse);
@@ -235,6 +238,8 @@ message ReserveQuotaResponse {
   string settlement_policy_version = 20;
  int32 service_tier_pricing_version = 21;
  int32 service_tier_contract_version = 22;
+ // Set only for ordinary reserved attempts with renewable holds.
+ int64 lease_expires_at_unix = 23;
 }
 
 message CommitQuotaRequest {
@@ -404,6 +409,15 @@ message LedgerEntry {
   int64 balance_cost = 11;
   string ledger_dedupe_key = 12;   // unique idempotency key
   int64 created_at = 13;
+}
+
+message RenewQuotaReservationRequest {
+  string reservation_id = 1;
+  string user_id = 2;
+  string request_id = 3;
+}
+message RenewQuotaReservationResponse {
+  int64 lease_expires_at_unix = 1;
 }
 
 message ReleaseQuotaRequest {
