@@ -28,7 +28,7 @@ func TestSettlementTelemetrySurvivesClaimWithoutChangingDigestOrReplayParent(t *
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	require.Equal(t, task.Telemetry, claimed[0].Telemetry)
-	require.NoError(t, store.MarkFailed(context.Background(), task.ReservationID, "retry", time.Now().Add(-time.Second)))
+	require.NoError(t, store.MarkFailed(context.Background(), task.ReservationID, claimed[0].ClaimID, "retry", time.Now().Add(-time.Second)))
 	claimed, err = store.ListPending(context.Background(), 10)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)

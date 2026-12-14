@@ -16,6 +16,8 @@ var (
 	ErrSettlementReceiptInvalid     = errors.BadRequest(billingv1.RoutingBillingErrorReason_SETTLEMENT_RECEIPT_INVALID.String(), "invalid settlement receipt contract")
 	ErrSettlementReceiptUnavailable = errors.ServiceUnavailable(billingv1.RoutingBillingErrorReason_SETTLEMENT_RECEIPT_UNAVAILABLE.String(), "durable settlement receipts are unavailable")
 	ErrSettlementReservationClosed  = errors.Conflict(billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String(), "reservation is closed to new settlement")
+	ErrSettlementClaimLost          = errors.Conflict(billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String(), "settlement task claim lost")
+	ErrSettlementAlreadyAccepted    = errors.Conflict(billingv1.RoutingBillingErrorReason_SETTLEMENT_PAYLOAD_CONFLICT.String(), "settlement already accepted for this reservation")
 	ErrReservationExpiryDeferred    = errors.Conflict(billingv1.RoutingBillingErrorReason_RESERVATION_EXPIRY_DEFERRED.String(), "reservation expiry deferred after rechecking settlement or expiry")
 )
 
@@ -86,7 +88,7 @@ func (uc *AsyncBillingUsecase) DurableReceiptsAvailable(ctx context.Context) boo
 	if uc == nil || uc.syncUc == nil || os.Getenv("BILLING_SETTLEMENT_RECEIPTS_V1") != "true" {
 		return false
 	}
-	store, ok := uc.getTaskStore().(DurableSettlementTaskStore)
+	store, ok := uc.taskStore.(DurableSettlementTaskStore)
 	return ok && store.ReceiptsAvailable(ctx)
 }
 
@@ -96,7 +98,7 @@ func (uc *AsyncBillingUsecase) AcceptSettlement(ctx context.Context, task *Settl
 	if uc == nil || uc.syncUc == nil || os.Getenv("BILLING_SETTLEMENT_RECEIPTS_V1") != "true" {
 		return nil, ErrSettlementReceiptUnavailable
 	}
-	store, ok := uc.getTaskStore().(DurableSettlementTaskStore)
+	store, ok := uc.taskStore.(DurableSettlementTaskStore)
 	if !ok || !store.ReceiptsAvailable(ctx) {
 		return nil, ErrSettlementReceiptUnavailable
 	}

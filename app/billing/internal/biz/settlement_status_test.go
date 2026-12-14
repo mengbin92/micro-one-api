@@ -20,8 +20,8 @@ func (s *stubSettlementTaskStore) SaveTask(context.Context, *SettleTask) error {
 func (s *stubSettlementTaskStore) ListPending(context.Context, int) ([]*SettleTask, error) {
 	return nil, nil
 }
-func (s *stubSettlementTaskStore) MarkCompleted(context.Context, string) error { return nil }
-func (s *stubSettlementTaskStore) MarkFailed(context.Context, string, string, time.Time) error {
+func (s *stubSettlementTaskStore) MarkCompleted(context.Context, string, string) error { return nil }
+func (s *stubSettlementTaskStore) MarkFailed(context.Context, string, string, string, time.Time) error {
 	return nil
 }
 func (s *stubSettlementTaskStore) TaskStatusByReservation(context.Context, string) (string, error) {

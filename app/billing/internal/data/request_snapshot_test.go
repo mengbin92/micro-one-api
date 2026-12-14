@@ -98,7 +98,7 @@ func TestRequestSnapshotFrozenPricing(t *testing.T) {
 					require.ErrorIs(t, err, biz.ErrRoutingContextConflict)
 					usage := biz.LedgerUsage{PromptTokens: 1000, CompletionTokens: 500}
 					if async {
-						worker := biz.NewAsyncBillingUsecase(uc, nil, 10, 1, time.Millisecond)
+						worker := biz.NewAsyncBillingUsecase(uc, nil, 10, 1, time.Millisecond, nil, nil)
 						worker.Settle(ctx, &biz.SettleTask{ReservationID: r.ReservationID, ActualTokens: 1500, Success: true, Usage: usage, Timestamp: time.Now()})
 						require.NoError(t, worker.Close())
 					} else {
@@ -406,7 +406,7 @@ func TestFixedKeysFreezeSeparateBillingGroups(t *testing.T) {
 				usage := biz.LedgerUsage{PromptTokens: 1000, CompletionTokens: 500}
 				for i, r := range reservations {
 					if async {
-						worker := biz.NewAsyncBillingUsecase(uc, nil, 10, 1, time.Millisecond)
+						worker := biz.NewAsyncBillingUsecase(uc, nil, 10, 1, time.Millisecond, nil, nil)
 						worker.Settle(ctx, &biz.SettleTask{ReservationID: r.ReservationID, ActualTokens: 1500, Success: true, Usage: usage, Timestamp: time.Now()})
 						require.NoError(t, worker.Close())
 					} else {

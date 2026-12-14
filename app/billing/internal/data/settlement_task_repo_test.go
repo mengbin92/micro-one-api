@@ -296,3 +296,23 @@ func TestReservationLeasePreventsStaleExpiry(t *testing.T) {
 	_, err = repo.(biz.ReservationLeaseRepo).RenewReservationLease(ctx, r.ReservationID, "other", r.RequestID, start.Add(6*time.Minute))
 	require.ErrorIs(t, err, biz.ErrReservationNotFound)
 }
+
+func TestSettlementClaimCannotFinishAfterReclaim(t *testing.T) {
+	ctx := context.Background()
+	d := settlementIntakeDB(t)
+	intakeReservation(t, d, biz.ReservationStatusReserved)
+	store := NewSettlementTaskRepo(d)
+	require.NoError(t, store.SaveTask(ctx, intakeTask()))
+	first, err := store.ListPending(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.NoError(t, d.db.Model(&settlementTaskModel{}).Where("reservation_id = ?", first[0].ReservationID).
+		Update("updated_at", time.Now().Add(-10*time.Minute).Unix()).Error)
+	second, err := store.ListPending(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.NotEqual(t, first[0].ClaimID, second[0].ClaimID)
+	require.ErrorIs(t, store.MarkFailed(ctx, first[0].ReservationID, first[0].ClaimID, "late", time.Now()), biz.ErrSettlementClaimLost)
+	require.NoError(t, store.MarkCompleted(ctx, second[0].ReservationID, second[0].ClaimID))
+	require.ErrorIs(t, store.MarkCompleted(ctx, first[0].ReservationID, first[0].ClaimID), biz.ErrSettlementClaimLost)
+}

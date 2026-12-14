@@ -140,6 +140,11 @@ func TestCommitSplitWithoutConsumptionLedgers(t *testing.T) {
 			uc := NewBillingUsecase(nil, repo, &mockLedgerRepo{}, nil, nil)
 			uc.SetTxRunner(&mockTxRunner{})
 			_, _, result, err := uc.CommitQuotaWithUsageAndSplit(context.Background(), "r", 0, true, LedgerUsage{})
+			if tt.status == ReservationStatusReleased {
+				require.ErrorIs(t, err, ErrSettlementReservationClosed)
+				require.Zero(t, result)
+				return
+			}
 			require.NoError(t, err)
 			require.Equal(t, tt.cost, result.BalanceCost)
 			require.Zero(t, result.SubscriptionCost)

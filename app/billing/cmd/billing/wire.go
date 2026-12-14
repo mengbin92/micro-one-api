@@ -135,19 +135,6 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 		closeRouting = cleanup
 	}
 
-	var asyncBilling *biz.AsyncBillingUsecase
-	if cfg.Bootstrap.Billing != nil && cfg.Bootstrap.Billing.Async != nil && cfg.Bootstrap.Billing.Async.Enabled {
-		asyncCfg := cfg.Bootstrap.Billing.Async
-		asyncBilling = biz.NewAsyncBillingUsecase(
-			uc,
-			d.Redis(),
-			defaultInt(int(asyncCfg.QueueSize), 1000),
-			defaultInt(int(asyncCfg.BatchSize), 100),
-			parseDurationOrDefault(asyncCfg.BatchInterval, 5*time.Second),
-		)
-		asyncBilling.SetTaskStore(d.SettlementTaskStore())
-	}
-
 	reconUc := biz.NewReconciliationUsecase(
 		d.AccountRepo(),
 		d.ReservationRepo(),
@@ -204,7 +191,7 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 	// Phase 2.1: wire the async billing coordinator into the service so
 	// CommitQuota can enqueue settlement and return a provisional response
 	// when cfg.Billing.Async.Enabled. asyncBilling is nil when disabled.
-	svc.SetAsyncBillingUsecase(asyncBilling)
+	var reporter biz.SettlementSideEffectReporter
 	var channelConn *grpc.ClientConn
 	if cfg.Bootstrap.Clients != nil && cfg.Bootstrap.Clients.Channel != nil && cfg.Bootstrap.Clients.Channel.Endpoint != "" {
 		var err error
@@ -212,9 +199,29 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 		if err != nil {
 			applogger.Log.Error("dial channel endpoint", zap.Error(err))
 		} else {
-			svc.SetSettlementSideEffectReporter(service.NewChannelSettlementReporter(channelv1.NewChannelServiceClient(channelConn)))
+			reporter = service.NewChannelSettlementReporter(channelv1.NewChannelServiceClient(channelConn))
 		}
 	}
+
+	var asyncBilling *biz.AsyncBillingUsecase
+	if cfg.Bootstrap.Billing != nil && cfg.Bootstrap.Billing.Async != nil && cfg.Bootstrap.Billing.Async.Enabled {
+		asyncCfg := cfg.Bootstrap.Billing.Async
+		if reporter == nil || d.SettlementTaskStore() == nil {
+			applogger.Log.Error("async settlement requires a task store and Channel reporter; using synchronous settlement")
+		} else {
+			asyncBilling = biz.NewAsyncBillingUsecase(
+				uc,
+				d.Redis(),
+				defaultInt(int(asyncCfg.QueueSize), 1000),
+				defaultInt(int(asyncCfg.BatchSize), 100),
+				parseDurationOrDefault(asyncCfg.BatchInterval, 5*time.Second),
+				d.SettlementTaskStore(), reporter,
+			)
+		}
+	}
+
+	svc.SetSettlementSideEffectReporter(reporter)
+	svc.SetAsyncBillingUsecase(asyncBilling)
 
 	// Build the optional notify-worker gRPC client. When the endpoint is empty
 	// or alerts are disabled, leave the notifier nil so no notification is

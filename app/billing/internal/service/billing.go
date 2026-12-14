@@ -111,9 +111,6 @@ func (s *BillingService) SetSettlementSideEffectReporter(reporter biz.Settlement
 		return
 	}
 	s.reporter = reporter
-	if s.asyncUc != nil {
-		s.asyncUc.SetSideEffectReporter(reporter)
-	}
 }
 
 func (s *BillingService) ReserveQuota(ctx context.Context, req *billingv1.ReserveQuotaRequest) (*billingv1.ReserveQuotaResponse, error) {
@@ -338,8 +335,8 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 			}, nil
 		}
 		if err := s.asyncUc.Settle(ctx, task); err != nil {
-			if errors.Is(err, biz.ErrSettlementReservationClosed) {
-				return nil, biz.ErrSettlementReservationClosed
+			if errors.Is(err, biz.ErrSettlementReservationClosed) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) {
+				return nil, err
 			}
 			return &billingv1.CommitQuotaResponse{Success: false, ErrorMessage: fmt.Sprintf("async settlement not accepted: %v", err)}, nil
 		}
@@ -361,8 +358,8 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	if metrics.BillingCommitDuration != nil {
 		metrics.BillingCommitDuration.WithLabelValues("sync").Observe(time.Since(commitStart).Seconds())
 	}
-	if errors.Is(err, biz.ErrSettlementReservationClosed) {
-		return nil, biz.ErrSettlementReservationClosed
+	if errors.Is(err, biz.ErrSettlementReservationClosed) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) {
+		return nil, err
 	}
 	if errors.Is(err, biz.ErrSettlementReceiptUnavailable) {
 		// Receipt or reservation storage could not confirm the outcome.
@@ -409,7 +406,7 @@ func (s *BillingService) RenewQuotaReservation(ctx context.Context, req *billing
 func (s *BillingService) ReleaseQuota(ctx context.Context, req *billingv1.ReleaseQuotaRequest) (*billingv1.ReleaseQuotaResponse, error) {
 	err := s.uc.ReleaseQuota(ctx, req.ReservationId, req.Reason)
 	if err != nil {
-		if authz.IsAuthorizationError(err) {
+		if authz.IsAuthorizationError(err) || errors.Is(err, biz.ErrSettlementAlreadyAccepted) {
 			return nil, err
 		}
 		return &billingv1.ReleaseQuotaResponse{

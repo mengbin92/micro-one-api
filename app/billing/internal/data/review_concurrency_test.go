@@ -106,7 +106,7 @@ func TestCommitRacesExpiryRelease(t *testing.T) {
 			for i := 0; i < 2; i++ {
 				err := <-errs
 				if err != nil {
-					require.True(t, errors.Is(err, biz.ErrReservationReleased) || errors.Is(err, biz.ErrReservationCommitted) || errors.Is(err, biz.ErrReservationExpiryDeferred), "%v", err)
+					require.True(t, errors.Is(err, biz.ErrReservationReleased) || errors.Is(err, biz.ErrReservationCommitted) || errors.Is(err, biz.ErrReservationExpiryDeferred) || errors.Is(err, biz.ErrSettlementReservationClosed), "%v", err)
 				}
 			}
 			stored, err := d.reservationRepo.GetReservation(ctx, r.ReservationID)
@@ -123,6 +123,35 @@ func TestCommitRacesExpiryRelease(t *testing.T) {
 			var count int64
 			require.NoError(t, db.Table("billing_ledgers").Where("reference_id = ?", r.ReservationID).Count(&count).Error)
 			require.EqualValues(t, 1, count)
+		})
+	}
+}
+
+func TestAcceptedSettlementAndReleaseAreMutuallyExclusive(t *testing.T) {
+	for _, acceptedFirst := range []bool{true, false} {
+		name := "release first"
+		if acceptedFirst {
+			name = "acceptance first"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("BILLING_REQUEST_SNAPSHOT_V2", "true")
+			db := testutil.RoutingContextDB(t, "sqlite")
+			uc, _, d, _, _ := snapshotBillingFixture(t, db, false, 1, 0)
+			ctx := t.Context()
+			r, err := uc.ReserveQuota(ctx, "7001", "accept-or-release", 1000, "m", "1", 0, requestContext())
+			require.NoError(t, err)
+			task := &biz.SettleTask{ReservationID: r.ReservationID, ActualTokens: 1000, Success: true, Usage: biz.LedgerUsage{PromptTokens: 1000}}
+			store := NewSettlementTaskRepo(d)
+			if acceptedFirst {
+				require.NoError(t, store.SaveTask(ctx, task))
+				require.ErrorIs(t, uc.ReleaseQuota(ctx, r.ReservationID, "late release"), biz.ErrSettlementAlreadyAccepted)
+				_, _, err := uc.CommitQuotaWithUsage(ctx, r.ReservationID, 0, false, biz.LedgerUsage{})
+				require.ErrorIs(t, err, biz.ErrSettlementAlreadyAccepted)
+				return
+			}
+			require.NoError(t, uc.ReleaseQuota(ctx, r.ReservationID, "client disconnected"))
+			require.ErrorIs(t, store.SaveTask(ctx, task), biz.ErrSettlementReservationClosed)
+			require.NoError(t, uc.ReleaseQuota(ctx, r.ReservationID, "replay"))
 		})
 	}
 }

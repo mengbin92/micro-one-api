@@ -418,13 +418,13 @@ func (s *memorySettlementTaskStore) SaveTask(_ context.Context, task *SettleTask
 func (s *memorySettlementTaskStore) ListPending(context.Context, int) ([]*SettleTask, error) {
 	return nil, nil
 }
-func (s *memorySettlementTaskStore) MarkCompleted(_ context.Context, id string) error {
+func (s *memorySettlementTaskStore) MarkCompleted(_ context.Context, id, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.completed = append(s.completed, id)
 	return nil
 }
-func (s *memorySettlementTaskStore) MarkFailed(context.Context, string, string, time.Time) error {
+func (s *memorySettlementTaskStore) MarkFailed(context.Context, string, string, string, time.Time) error {
 	return nil
 }
 
@@ -445,9 +445,8 @@ func (s *waitingSettlementStore) ListPending(ctx context.Context, _ int) ([]*Set
 }
 
 func TestAsyncBillingCloseCancelsRecoveryScan(t *testing.T) {
-	uc := NewAsyncBillingUsecase(nil, nil, 1, 1, time.Hour)
 	store := &waitingSettlementStore{started: make(chan struct{}, 1), release: make(chan struct{})}
-	uc.SetTaskStore(store)
+	uc := NewAsyncBillingUsecase(nil, nil, 1, 1, time.Hour, store, nil)
 	t.Cleanup(func() {
 		close(store.release)
 		_ = uc.Close()
@@ -470,10 +469,9 @@ func TestAsyncBillingCloseCancelsRecoveryScan(t *testing.T) {
 }
 
 func TestAsyncBillingPersistsAcceptedSettlementBeforeQueueing(t *testing.T) {
-	uc := NewAsyncBillingUsecase(nil, nil, 1, 1, time.Hour)
-	defer func() { _ = uc.Close() }()
 	store := &memorySettlementTaskStore{}
-	uc.SetTaskStore(store)
+	uc := NewAsyncBillingUsecase(nil, nil, 1, 1, time.Hour, store, nil)
+	defer func() { _ = uc.Close() }()
 	uc.Settle(context.Background(), &SettleTask{ReservationID: "res-1", Timestamp: time.Now()})
 
 	store.mu.Lock()
@@ -492,8 +490,7 @@ func (s *rejectingSettlementStore) SaveTask(context.Context, *SettleTask) error 
 
 func TestAsyncBillingConflictingIntakeNeverFallsBackToSync(t *testing.T) {
 	for _, failure := range []error{ErrSettlementPayloadConflict, ErrSettlementReservationClosed, ErrSettlementReceiptInvalid} {
-		uc := NewAsyncBillingUsecase(nil, nil, 1, 1, time.Hour)
-		uc.SetTaskStore(&rejectingSettlementStore{failure: failure})
+		uc := NewAsyncBillingUsecase(nil, nil, 1, 1, time.Hour, &rejectingSettlementStore{failure: failure}, nil)
 		err := uc.Settle(context.Background(), &SettleTask{ReservationID: "received", Success: true})
 		if !errors.Is(err, failure) {
 			t.Fatalf("rejected intake reached sync fallback: %v", err)

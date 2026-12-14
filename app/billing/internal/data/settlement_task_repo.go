@@ -9,6 +9,7 @@ import (
 	"micro-one-api/domain/requesttrace"
 	"micro-one-api/pkg/jsonx"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"micro-one-api/platform/database/authzquery"
 )
@@ -22,6 +23,7 @@ type settlementTaskModel struct {
 
 	ID            int64  `gorm:"column:id;primaryKey;autoIncrement"`
 	ReservationID string `gorm:"column:reservation_id;uniqueIndex"`
+	ClaimID       string `gorm:"column:claim_id"`
 	Payload       string `gorm:"column:payload;type:text"`
 	Status        string `gorm:"column:status;index"`
 	Attempts      int    `gorm:"column:attempts"`
@@ -156,7 +158,8 @@ func (r *settlementTaskRepo) ListPending(ctx context.Context, limit int) ([]*biz
 			return err
 		}
 		for i := range rows {
-			result := tx.Model(&settlementTaskModel{}).Where("id = ? AND ((status IN ? AND next_retry_at <= ?) OR (status = ? AND updated_at < ?))", rows[i].ID, []string{"pending", "failed"}, now, "processing", now-300).Updates(map[string]any{"status": "processing", "updated_at": now})
+			rows[i].ClaimID = uuid.NewString()
+			result := tx.Model(&settlementTaskModel{}).Where("id = ? AND ((status IN ? AND next_retry_at <= ?) OR (status = ? AND updated_at < ?))", rows[i].ID, []string{"pending", "failed"}, now, "processing", now-300).Updates(map[string]any{"status": "processing", "updated_at": now, "claim_id": rows[i].ClaimID})
 			if result.Error != nil {
 				return result.Error
 			}
@@ -176,11 +179,12 @@ func (r *settlementTaskRepo) ListPending(ctx context.Context, limit int) ([]*biz
 		}
 		var task biz.SettleTask
 		if jsonx.Unmarshal([]byte(row.Payload), &task) != nil || task.ReservationID != row.ReservationID || task.ValidateReceipt() != nil {
-			if err := r.data.db.WithContext(ctx).Model(&settlementTaskModel{}).Where("id = ? AND status = ?", row.ID, "processing").Updates(map[string]any{"status": "invalid", "last_error": "stored settlement payload failed validation", "updated_at": time.Now().Unix()}).Error; err != nil {
+			if err := r.data.db.WithContext(ctx).Model(&settlementTaskModel{}).Where("id = ? AND status = ? AND claim_id = ?", row.ID, "processing", row.ClaimID).Updates(map[string]any{"status": "invalid", "last_error": "stored settlement payload failed validation", "updated_at": time.Now().Unix()}).Error; err != nil {
 				return nil, err
 			}
 			continue
 		}
+		task.ClaimID = row.ClaimID
 		task.Telemetry = requesttrace.Carrier{ObservationID: row.ObservationID, TraceParent: row.TraceParent, TraceState: row.TraceState, AcceptedAtMS: row.AcceptedAtMS, QueuedAtMS: row.QueuedAtMS}
 		result = append(result, &task)
 	}
@@ -205,10 +209,29 @@ func (r *settlementTaskRepo) TaskStatusByReservation(ctx context.Context, reserv
 	return row.Status, nil
 }
 
-func (r *settlementTaskRepo) MarkCompleted(ctx context.Context, reservationID string) error {
-	return r.data.db.WithContext(ctx).Model(&settlementTaskModel{}).Where("reservation_id = ? AND status = ?", reservationID, "processing").Updates(map[string]any{"status": "completed", "last_error": "", "updated_at": time.Now().Unix()}).Error
+func (r *settlementTaskRepo) MarkCompleted(ctx context.Context, reservationID, claimID string) error {
+	return r.finishClaim(ctx, reservationID, claimID, map[string]any{"status": "completed", "last_error": ""})
 }
 
-func (r *settlementTaskRepo) MarkFailed(ctx context.Context, reservationID, message string, nextRetry time.Time) error {
-	return r.data.db.WithContext(ctx).Model(&settlementTaskModel{}).Where("reservation_id = ? AND status = ?", reservationID, "processing").Updates(map[string]any{"status": "failed", "last_error": message, "next_retry_at": nextRetry.Unix(), "attempts": gorm.Expr("attempts + 1"), "telemetry_queued_at_ms": time.Now().UnixMilli(), "updated_at": time.Now().Unix()}).Error
+func (r *settlementTaskRepo) MarkFailed(ctx context.Context, reservationID, claimID, message string, nextRetry time.Time) error {
+	return r.finishClaim(ctx, reservationID, claimID, map[string]any{
+		"status": "failed", "last_error": message, "next_retry_at": nextRetry.Unix(),
+		"attempts": gorm.Expr("attempts + 1"), "telemetry_queued_at_ms": time.Now().UnixMilli(),
+	})
+}
+
+func (r *settlementTaskRepo) finishClaim(ctx context.Context, reservationID, claimID string, updates map[string]any) error {
+	if claimID == "" {
+		return biz.ErrSettlementClaimLost
+	}
+	updates["claim_id"], updates["updated_at"] = "", time.Now().Unix()
+	result := r.data.db.WithContext(ctx).Model(&settlementTaskModel{}).
+		Where("reservation_id = ? AND status = ? AND claim_id = ?", reservationID, "processing", claimID).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return biz.ErrSettlementClaimLost
+	}
+	return nil
 }

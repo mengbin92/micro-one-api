@@ -222,6 +222,29 @@ func (r *reservationRepo) RenewReservationLease(ctx context.Context, id, userID,
 	return expires, err
 }
 
+func (r *reservationRepo) CASReleasedReservationStatus(ctx context.Context, tx subscriptionbiz.Tx, id string, policyRelease bool) (bool, error) {
+	rsv, err := r.GetReservationInTx(ctx, tx, id)
+	if err != nil || !rsv.IsReserved() {
+		return false, err
+	}
+	tasks := txDB(tx).WithContext(ctx).Model(&settlementTaskModel{}).
+		Where("reservation_id = ? AND status IN ?", id, []string{"pending", "processing", "failed"})
+	if policyRelease {
+		if err := tasks.Updates(map[string]any{"status": "completed", "last_error": "", "claim_id": ""}).Error; err != nil {
+			return false, err
+		}
+	} else {
+		var pending int64
+		if err := tasks.Count(&pending).Error; err != nil && !missingSettlementTaskTable(err) {
+			return false, err
+		}
+		if pending > 0 {
+			return false, biz.ErrSettlementAlreadyAccepted
+		}
+	}
+	return r.CASReservationStatus(ctx, tx, id, biz.ReservationStatusReserved, biz.ReservationStatusReleasing)
+}
+
 func (r *reservationRepo) CASExpiredReservationStatus(ctx context.Context, tx subscriptionbiz.Tx, id string, now time.Time) (bool, error) {
 	reservation, err := r.GetReservationInTx(ctx, tx, id)
 	if err != nil {

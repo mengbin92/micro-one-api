@@ -875,7 +875,7 @@ func (uc *BillingUsecase) commitQuotaResult(ctx context.Context, reservationID s
 			return uc.committedResult(ctx, nil, r, withSplit)
 		}
 		if uc.Now().Unix() >= r.RequestSnapshot.Execution.EvidenceDeadline || usage.Envelope.ParseStatus != "verified" {
-			return CommitResult{}, uc.ReleaseQuota(ctx, reservationID, "frozen native v2 policy: unproven usage")
+			return CommitResult{}, uc.releaseReservation(ctx, reservationID, "frozen native v2 policy: unproven usage", ReservationStatusReleased, true)
 		}
 	} else if success && r.RequestSnapshot != nil && r.RequestSnapshot.Execution != nil {
 		return CommitResult{}, ErrSettlementReceiptInvalid
@@ -1438,7 +1438,7 @@ func (uc *BillingUsecase) ReleaseReservation(ctx context.Context, reservationID,
 // (status=expired). All three go through a single CAS state machine
 // so the wallet refund, the ledger entry, and the reservation status
 // change commit atomically.
-func (uc *BillingUsecase) releaseReservation(ctx context.Context, reservationID, reason, finalStatus string) error {
+func (uc *BillingUsecase) releaseReservation(ctx context.Context, reservationID, reason, finalStatus string, policyRelease ...bool) error {
 	runner := uc.resolveRunner()
 	if runner == nil {
 		return uc.releaseReservationLegacy(ctx, reservationID, reason, finalStatus)
@@ -1451,6 +1451,8 @@ func (uc *BillingUsecase) releaseReservation(ctx context.Context, reservationID,
 			if err == nil && !won {
 				return ErrReservationExpiryDeferred
 			}
+		} else if guard, ok := uc.reservationRepo.(ReservationReleaseGuard); ok {
+			won, err = guard.CASReleasedReservationStatus(ctx, tx, reservationID, len(policyRelease) > 0 && policyRelease[0])
 		} else {
 			won, err = uc.reservationRepo.CASReservationStatus(ctx, tx, reservationID, ReservationStatusReserved, ReservationStatusReleasing)
 		}

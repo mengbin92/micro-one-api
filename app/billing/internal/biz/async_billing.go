@@ -67,6 +67,7 @@ type UserQuota struct {
 // ledger entries that would bypass the reservation state machine.
 type SettleTask struct {
 	Telemetry requesttrace.Carrier `json:"-"`
+	ClaimID   string               `json:"-"`
 	RequestID string
 	// ReservationID is the authoritative key for the commit pipeline.
 	ReservationID         string
@@ -91,8 +92,8 @@ type SettleTask struct {
 type SettlementTaskStore interface {
 	SaveTask(context.Context, *SettleTask) error
 	ListPending(context.Context, int) ([]*SettleTask, error)
-	MarkCompleted(context.Context, string) error
-	MarkFailed(context.Context, string, string, time.Time) error
+	MarkCompleted(context.Context, string, string) error
+	MarkFailed(context.Context, string, string, string, time.Time) error
 }
 
 // SettlementTaskStatusReader exposes the current task state for the
@@ -145,6 +146,8 @@ func NewAsyncBillingUsecase(
 	queueSize int,
 	batchSize int,
 	batchInterval time.Duration,
+	store SettlementTaskStore,
+	reporter SettlementSideEffectReporter,
 ) *AsyncBillingUsecase {
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -164,6 +167,8 @@ func NewAsyncBillingUsecase(
 		batchWriter:  bw,
 		workerCtx:    ctx,
 		workerCancel: cancel,
+		taskStore:    store,
+		reporter:     reporter,
 	}
 
 	// Start background workers
@@ -178,33 +183,6 @@ func (uc *AsyncBillingUsecase) SetLedgerRepo(repo LedgerRepo) {
 		return
 	}
 	uc.batchWriter.SetLedgerRepo(repo)
-}
-
-// SetTaskStore installs durable settlement recovery. The recovery worker
-// periodically claims pending and stale processing tasks, including tasks left
-// by a previous process.
-func (uc *AsyncBillingUsecase) SetTaskStore(store SettlementTaskStore) {
-	if uc == nil {
-		return
-	}
-	uc.taskMu.Lock()
-	uc.taskStore = store
-	uc.taskMu.Unlock()
-	if store == nil {
-		return
-	}
-}
-
-func (uc *AsyncBillingUsecase) getTaskStore() SettlementTaskStore {
-	uc.taskMu.RLock()
-	defer uc.taskMu.RUnlock()
-	return uc.taskStore
-}
-
-func (uc *AsyncBillingUsecase) SetSideEffectReporter(reporter SettlementSideEffectReporter) {
-	if uc != nil {
-		uc.reporter = reporter
-	}
 }
 
 // NewQuotaCache creates a new quota cache.
@@ -379,7 +357,7 @@ func (uc *AsyncBillingUsecase) Settle(ctx context.Context, task *SettleTask) err
 	if err := task.ValidateReceipt(); err != nil {
 		return err
 	}
-	if store := uc.getTaskStore(); store != nil {
+	if store := uc.taskStore; store != nil {
 		var persistErr error
 		var receipt *SettlementReceipt
 		persistCtx, cancel := detachedSettleContext(ctx)
@@ -416,7 +394,7 @@ func (uc *AsyncBillingUsecase) Settle(ctx context.Context, task *SettleTask) err
 	// values (tracing) but drops cancellation: by the time this runs during
 	// shutdown the caller's ctx is often already canceled, which would
 	// silently skip billing for a served request.
-	if uc.enqueueSettlement(task) {
+	if uc.taskStore == nil && uc.enqueueSettlement(task) {
 		metrics.AsyncBillingQueueSize.WithLabelValues().Set(float64(len(uc.settleQueue)))
 		return nil
 	}
@@ -465,13 +443,7 @@ func (uc *AsyncBillingUsecase) settleSync(ctx context.Context, task *SettleTask)
 		applogger.Log.Warn("async settlement skipped (no sync use case)", zap.String("reservation_id", task.ReservationID))
 		return fmt.Errorf("sync billing usecase is unavailable")
 	}
-	err := uc.runCommitPipeline(ctx, task)
-	if err != nil {
-		if store := uc.getTaskStore(); store != nil {
-			_ = store.MarkFailed(ctx, task.ReservationID, err.Error(), time.Now().Add(time.Minute))
-		}
-	}
-	return err
+	return uc.runCommitPipeline(ctx, task)
 }
 
 // runCommitPipeline runs the authoritative CommitQuotaWithUsage
@@ -538,11 +510,7 @@ func (uc *AsyncBillingUsecase) runCommitPipeline(ctx context.Context, task *Sett
 			return err
 		}
 	}
-	if store := uc.getTaskStore(); store != nil {
-		if err := store.MarkCompleted(ctx, task.ReservationID); err != nil {
-			applogger.Log.Error("mark async settlement completed", zap.String("reservation_id", task.ReservationID), zap.Error(err))
-		}
-	}
+
 	return nil
 }
 
@@ -552,12 +520,11 @@ func (uc *AsyncBillingUsecase) startWorkers() {
 	uc.workerWg.Add(1)
 	go func() {
 		defer uc.workerWg.Done()
-		uc.settlementWorker()
-	}()
-	uc.workerWg.Add(1)
-	go func() {
-		defer uc.workerWg.Done()
-		uc.settlementRecoveryWorker()
+		if uc.taskStore != nil {
+			uc.settlementRecoveryWorker()
+		} else {
+			uc.settlementWorker()
+		}
 	}()
 
 	// Start batch flusher
@@ -567,32 +534,21 @@ func (uc *AsyncBillingUsecase) startWorkers() {
 func (uc *AsyncBillingUsecase) settlementRecoveryWorker() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
+	for uc.workerCtx.Err() == nil {
+		ctx, cancel := context.WithTimeout(uc.workerCtx, 30*time.Second)
+		tasks, err := uc.taskStore.ListPending(ctx, 1)
+		cancel()
+		if err != nil && uc.workerCtx.Err() == nil {
+			applogger.Log.Error("load pending async settlement", zap.Error(err))
+		}
+		if len(tasks) > 0 && err == nil {
+			uc.processSettlement(tasks[0])
+			continue
+		}
 		select {
 		case <-uc.workerCtx.Done():
 			return
 		case <-ticker.C:
-			store := uc.getTaskStore()
-			if store == nil {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(uc.workerCtx, 30*time.Second)
-			tasks, err := store.ListPending(ctx, cap(uc.settleQueue))
-			if err != nil {
-				cancel()
-				if uc.workerCtx.Err() == nil {
-					applogger.Log.Error("load pending async settlements", zap.Error(err))
-				}
-				continue
-			}
-			for _, task := range tasks {
-				select {
-				case uc.settleQueue <- task:
-				default:
-					_ = store.MarkFailed(ctx, task.ReservationID, "settlement queue full", time.Now().Add(time.Second))
-				}
-			}
-			cancel()
 		}
 	}
 }
@@ -677,12 +633,20 @@ func (uc *AsyncBillingUsecase) processSettlement(task *SettleTask) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(uc.workerCtx), 30*time.Second)
 	defer cancel()
 	ctx, endTask = requesttrace.StartTask(ctx, task.Telemetry, "settlement.worker")
-	if err := uc.runCommitPipeline(ctx, task); err != nil {
-		taskErr = err
-		if store := uc.getTaskStore(); store != nil {
-			_ = store.MarkFailed(ctx, task.ReservationID, err.Error(), time.Now().Add(time.Minute))
-		}
+	taskErr = uc.runCommitPipeline(ctx, task)
+	if uc.taskStore == nil || task.ClaimID == "" {
+		return
 	}
+	var finishErr error
+	if taskErr != nil {
+		finishErr = uc.taskStore.MarkFailed(ctx, task.ReservationID, task.ClaimID, taskErr.Error(), time.Now().Add(time.Minute))
+	} else {
+		finishErr = uc.taskStore.MarkCompleted(ctx, task.ReservationID, task.ClaimID)
+	}
+	if finishErr != nil && !errors.Is(finishErr, ErrSettlementClaimLost) {
+		applogger.Log.Error("finish async settlement claim", zap.String("reservation_id", task.ReservationID), zap.Error(finishErr))
+	}
+
 }
 
 // Close closes the async billing use case and waits for workers to finish.

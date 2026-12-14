@@ -23,9 +23,11 @@ func (s *receiptTaskStore) SaveTask(context.Context, *biz.SettleTask) error {
 func (s *receiptTaskStore) ListPending(context.Context, int) ([]*biz.SettleTask, error) {
 	return nil, nil
 }
-func (s *receiptTaskStore) MarkCompleted(context.Context, string) error                 { return nil }
-func (s *receiptTaskStore) MarkFailed(context.Context, string, string, time.Time) error { return nil }
-func (s *receiptTaskStore) ReceiptsAvailable(context.Context) bool                      { return s.available }
+func (s *receiptTaskStore) MarkCompleted(context.Context, string, string) error { return nil }
+func (s *receiptTaskStore) MarkFailed(context.Context, string, string, string, time.Time) error {
+	return nil
+}
+func (s *receiptTaskStore) ReceiptsAvailable(context.Context) bool { return s.available }
 func (s *receiptTaskStore) AcceptTask(_ context.Context, task *biz.SettleTask) (*biz.SettlementReceipt, error) {
 	s.calls++
 	if err := task.ValidateReceipt(); err != nil {
@@ -43,9 +45,8 @@ func receiptRequest(t *testing.T) *billingv1.CommitQuotaRequest {
 func receiptService(t *testing.T, store *receiptTaskStore) *BillingService {
 	t.Helper()
 	sync := biz.NewBillingUsecase(nil, nil, nil, nil, nil)
-	async := biz.NewAsyncBillingUsecase(sync, nil, 1, 1, time.Hour)
+	async := biz.NewAsyncBillingUsecase(sync, nil, 1, 1, time.Hour, store, nil)
 	t.Cleanup(func() { require.NoError(t, async.Close()) })
-	async.SetTaskStore(store)
 	svc := NewBillingService(sync, nil, nil, nil)
 	svc.SetAsyncBillingUsecase(async)
 	return svc
