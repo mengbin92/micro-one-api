@@ -467,3 +467,37 @@ func TestWSFailureBillingClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestWSTerminalSingleBucket(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw                   string
+		read, write5, write1, total int64
+	}{
+		{"total", `{"total_tokens":12}`, 0, 0, 0, 12},
+		{"read", `{"cache_read_input_tokens":12}`, 12, 0, 0, 0},
+		{"write", `{"cache_creation_input_tokens":12}`, 0, 12, 0, 0},
+		{"long", `{"cache_creation":{"ephemeral_1h_input_tokens":12}}`, 0, 0, 12, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newOpenAIWSRelayState()
+			n := 0
+			opts := openAIWSRelayOptions{onTurnComplete: func(turn openAIWSTurnResult) {
+				n++
+				u := turn.usage
+				if !turn.billable() || u.cacheReadTokens != tc.read || u.cacheCreation5mTokens != tc.write5 || u.cacheCreation1hTokens != tc.write1 || u.reportedTotalTokens != tc.total || u.promptTokens != 0 {
+					t.Errorf("lost or invented usage: %+v", u)
+				}
+			}}
+			for range 2 {
+				raw := []byte(`{"type":"response.done","response":{"id":"r","status":"failed","usage":` + tc.raw + `}}`)
+				event, id, terminal := st.observeUpstreamFrame(raw, coderws.MessageText, time.Now())
+				if terminal {
+					st.finishTurn(&opts, event, id, time.Now())
+				}
+			}
+			if n != 1 {
+				t.Errorf("callbacks=%d", n)
+			}
+		})
+	}
+}

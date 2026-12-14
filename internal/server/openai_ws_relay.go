@@ -383,10 +383,13 @@ func parseOpenAIWSFrameUsage(frame map[string]any) (openAIWSRelayUsage, bool) {
 	// identical across paths.
 	fiveM, oneH, _, _ := cacheCreationDetailTokens(usageMap, &shape)
 
-	if inputTokens == 0 && outputTokens == 0 {
+	reportedTotal := numberField(usageMap, "total_tokens")
+	if reportedTotal < 0 {
+		shape.InvalidReason = relaybiz.UsageReasonNegativeBucket
+	}
+	if inputTokens == 0 && outputTokens == 0 && reportedTotal == 0 && cachedTokens == 0 && fiveM == 0 && oneH == 0 && shape.InvalidReason == "" {
 		return openAIWSRelayUsage{}, false
 	}
-	reportedTotal := numberField(usageMap, "total_tokens")
 	total := reportedTotal
 	if total == 0 {
 		total = inputTokens + outputTokens
