@@ -4,12 +4,12 @@
 >
 > **当前执行入口**为 [计价核验、备份恢复与真实用户验收](./design/next-stage-plan-2026-11-08.md)。
 >
-> **发布基线**为 [v0.50.0](./releases/release-v0.50.0.md)。该版本的部署记录见[发布验证](./releases/release-v0.50.0.md#验证)。
+> **发布基线**为 [v0.50.1](./releases/release-v0.50.1.md)。生产验收见[部署与结算核对记录](./runbooks/v0.50.1-production-2026-12-14.md)。
 
 ## 第二轮代码评审
 
 - [x] 已完成 R01–R07 本地修复与独立验收。[结算、租约、用量和回写](./design/llm-billing-explained.md)、[会话准入](./design/subscription-account-quota-follow-up.md)、[订阅分摊](./design/subscription-priority-deduction-design.md)、[充值重试](./design/current-architecture.md)已同步。三库计算与迁移、桌面及移动模拟支付已通过。
-- [ ] 发布及线上验证。先应用 Billing 迁移 156、157，再升级 Billing、Identity、Relay 与前端。核对冲突拒绝、失效预扣、订阅分摊及回写待核对记录。历史金额调整需另行核实和授权。
+- [x] v0.50.1 发布及生产部署。先备份并应用 Billing 迁移 156、157，再切换十个应用容器与 Web。补齐回写表最小权限后，原有四笔失败任务自动完成，消费账和 Identity 回执均覆盖四笔。冲突、租约失效与分摊边界在隔离环境验证，未在生产制造异常或人工调账。
 
 ## 当前阶段待办
 
