@@ -551,7 +551,6 @@ services:
       args:
         SERVICE_NAME: admin-api
         SERVICE_PATH: ./app/admin/cmd/admin
-        VITE_RECHARGE_AMOUNT_MULTIPLIER: ${RECHARGE_AMOUNT_MULTIPLIER:-10}
     container_name: admin-api
     environment:
       # Routing v2: enable by stage after migration/backfill (routing-groups runbook).

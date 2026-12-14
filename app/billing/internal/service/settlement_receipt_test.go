@@ -45,7 +45,7 @@ func receiptRequest(t *testing.T) *billingv1.CommitQuotaRequest {
 func receiptService(t *testing.T, store *receiptTaskStore) *BillingService {
 	t.Helper()
 	sync := biz.NewBillingUsecase(nil, nil, nil, nil, nil)
-	async := biz.NewAsyncBillingUsecase(sync, nil, 1, 1, time.Hour, store, nil)
+	async := biz.NewAsyncBillingUsecase(sync, 1, store, nil)
 	t.Cleanup(func() { require.NoError(t, async.Close()) })
 	svc := NewBillingService(sync, nil, nil, nil)
 	svc.SetAsyncBillingUsecase(async)

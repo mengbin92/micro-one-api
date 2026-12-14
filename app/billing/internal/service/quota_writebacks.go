@@ -6,19 +6,17 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	identityv1 "micro-one-api/api/identity/v1"
 	"micro-one-api/app/billing/internal/biz"
-	"micro-one-api/platform/sessionquota"
 )
 
 type quotaWritebackDelivery struct {
 	identity identityv1.IdentityServiceClient
-	redis    *redis.Client
+	session  func(context.Context, string, string, int64, string, float64, time.Duration) error
 }
 
-func NewQuotaWritebackDelivery(identity identityv1.IdentityServiceClient, redisClient *redis.Client) *quotaWritebackDelivery {
-	return &quotaWritebackDelivery{identity: identity, redis: redisClient}
+func NewQuotaWritebackDelivery(identity identityv1.IdentityServiceClient, session func(context.Context, string, string, int64, string, float64, time.Duration) error) *quotaWritebackDelivery {
+	return &quotaWritebackDelivery{identity: identity, session: session}
 }
 
 func (d *quotaWritebackDelivery) DeliverQuotaWriteback(ctx context.Context, w biz.QuotaWriteback) error {
@@ -33,9 +31,7 @@ func (d *quotaWritebackDelivery) DeliverQuotaWriteback(ctx context.Context, w bi
 		}
 	}
 	if ttl := time.Until(time.Unix(w.SessionUntil, 0)); w.SessionHash != "" && ttl >= time.Millisecond {
-		key := sessionquota.Key(w.SessionGroup, w.SessionHash, w.AccountID)
-		dedupe := sessionquota.DedupeKey(w.SessionGroup, w.SessionHash, w.AccountID, w.ReservationID)
-		sessionErr = sessionquota.Record(ctx, d.redis, key, dedupe, float64(w.Amount)/float64(biz.AmountScale), ttl)
+		sessionErr = d.session(ctx, w.SessionGroup, w.SessionHash, w.AccountID, w.ReservationID, float64(w.Amount)/float64(biz.AmountScale), ttl)
 	}
 	return errors.Join(tokenErr, sessionErr)
 }

@@ -108,7 +108,7 @@ func TestLongContextTimePricingDurableRecoveryUsesFrozenClock(t *testing.T) {
 			options.Now = func() time.Time { return time.Unix(frozen.PricingTimeUnix, 0).Add(48 * time.Hour) }
 			restarted := biz.NewBillingUsecaseWithOptions(options)
 			restarted.SetPricingSnapshotRepo(NewPricingSnapshotRepo(d))
-			worker := biz.NewAsyncBillingUsecase(restarted, nil, 10, 1, time.Millisecond, tasks, nil)
+			worker := biz.NewAsyncBillingUsecase(restarted, 10, tasks, nil)
 			defer func() { require.NoError(t, worker.Close()) }()
 			require.Eventually(t, func() bool {
 				var row settlementTaskModel

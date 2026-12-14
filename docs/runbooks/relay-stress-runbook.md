@@ -36,12 +36,12 @@ CI smoke 用 miniredis (进程内 Redis double) 模拟多副本共享 Redis 的 
 
 | 检查项 | CI smoke 测试 | 预发 k6 场景 |
 | --- | --- | --- |
-| 多副本同账号并发峰值 ≤ 配置 cap | `TestStress_AccountConcurrency_MultiReplicaWithinCap` (biz) | `concurrency_rpm` + Prometheus 核对峰值 |
+| 多副本同账号并发峰值 ≤ 配置 cap | `TestStress_AccountConcurrency_MultiReplicaWithinCap` (data) | `concurrency_rpm` + Prometheus 核对峰值 |
 | Redis EVAL 原子性保证不超限 | 同上 (miniredis 真实 EVAL) | 同上 |
 
 **CI smoke 命令**:
 ```bash
-go test ./internal/relay/biz/... -run TestStress_AccountConcurrency_MultiReplicaWithinCap -v
+go test ./internal/data/... -run TestStress_AccountConcurrency_MultiReplicaWithinCap -v
 ```
 
 ### 3.2 Redis runtime blocker
@@ -50,7 +50,7 @@ go test ./internal/relay/biz/... -run TestStress_AccountConcurrency_MultiReplica
 
 | 检查项 | CI smoke 测试 |
 | --- | --- |
-| 跨副本 block 可见性 | `TestStress_RuntimeBlocker_CrossReplicaAndExpiry` (biz) |
+| 跨副本 block 可见性 | `TestStress_RuntimeBlocker_CrossReplicaAndExpiry` (data) |
 | TTL 到期自动恢复 (FastForward) | 同上 |
 
 ### 3.3 Redis 短暂不可用 fail-open
@@ -59,7 +59,7 @@ go test ./internal/relay/biz/... -run TestStress_AccountConcurrency_MultiReplica
 
 | 检查项 | CI smoke 测试 |
 | --- | --- |
-| Redis 故障时请求仍成功 (内存 fallback) | `TestStress_AccountConcurrency_RedisOutageFailsOpenWithFallbackMetric` (biz) |
+| Redis 故障时请求仍成功 (内存 fallback) | `TestStress_AccountConcurrency_RedisOutageFailsOpenWithFallbackMetric` (data) |
 | fallback 指标递增 | 同上 (`RelayAccountConcurrencyFallbackTotal` delta > 0) |
 | 内存 fallback 仍执行 cap | 同上 (`concurrency_peak ≤ limit`) |
 
@@ -99,7 +99,7 @@ go test ./internal/relay/biz/... -run TestStress_AccountConcurrency_MultiReplica
 
 | 检查项 | CI smoke 测试 |
 | --- | --- |
-| 多副本 RPM cap 跨副本生效 | `TestStress_AccountRPM_MultiReplicaWithinLimit` (biz) |
+| 多副本 RPM cap 跨副本生效 | `TestStress_AccountRPM_MultiReplicaWithinLimit` (data) |
 | RPM 耗尽 failover 不冷却 | `TestHandleChatCompletionsViaAdaptor_RPMFailover` (server, 既有测试) |
 
 ### 3.8 session window failover

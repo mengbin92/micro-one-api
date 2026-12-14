@@ -29,8 +29,6 @@ billing:
   async:
     enabled: ${BILLING_ASYNC_ENABLED:-false}
     queue_size: ${BILLING_ASYNC_QUEUE_SIZE:-1000}
-    batch_size: ${BILLING_ASYNC_BATCH_SIZE:-100}
-    batch_interval: ${BILLING_ASYNC_BATCH_INTERVAL:-1s}
 clients:
   channel:
     endpoint: ${CHANNEL_GRPC_ENDPOINT:-channel-service:9002}

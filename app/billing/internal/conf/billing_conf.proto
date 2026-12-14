@@ -59,8 +59,8 @@ message Billing {
 message AsyncBilling {
   bool enabled = 1 [json_name = "enabled"];
   int32 queue_size = 2 [json_name = "queue_size"];
-  int32 batch_size = 3 [json_name = "batch_size"];
-  string batch_interval = 4 [json_name = "batch_interval"];
+  reserved 3, 4;
+  reserved "batch_size", "batch_interval";
 }
 
 // Payment holds the payment configuration.

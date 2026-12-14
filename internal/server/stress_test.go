@@ -17,6 +17,7 @@ import (
 
 	relayprovider "micro-one-api/domain/upstream/provider"
 	relaybiz "micro-one-api/internal/biz"
+	relaydata "micro-one-api/internal/data"
 	"micro-one-api/internal/passthrough"
 	"micro-one-api/internal/stresstest"
 	"micro-one-api/platform/metrics"
@@ -61,9 +62,9 @@ func stressSubscriptionServer(t *testing.T, mr *miniredis.Miniredis, rdb *redis.
 	httpServer.SetOpenAIWSStickyStore(rdb)
 	httpServer.SetSubscriptionSessionStickyEnabled(true)
 	// Redis-backed runtime blocker + limiters (mirrors wire_gen.go).
-	httpServer.SetRuntimeBlocker(relaybiz.NewRedisRuntimeBlocker(rdb))
-	httpServer.SetAccountConcurrencyLimiter(relaybiz.NewRedisAccountConcurrencyLimiter(rdb))
-	httpServer.SetAccountRPMLimiter(relaybiz.NewRedisAccountRPMLimiter(rdb))
+	httpServer.SetRuntimeBlocker(relaydata.NewRedisRuntimeBlocker(rdb))
+	httpServer.SetAccountConcurrencyLimiter(relaydata.NewRedisAccountConcurrencyLimiter(rdb))
+	httpServer.SetAccountRPMLimiter(relaydata.NewRedisAccountRPMLimiter(rdb))
 	return httpServer, selector
 }
 

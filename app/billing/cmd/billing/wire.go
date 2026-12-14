@@ -9,6 +9,7 @@ import (
 	authz "micro-one-api/platform/authz"
 	"micro-one-api/platform/database/xdb"
 	"micro-one-api/platform/security/serviceidentity"
+	"micro-one-api/platform/sessionquota"
 	"os"
 	"os/signal"
 	"syscall"
@@ -213,10 +214,7 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 		} else {
 			asyncBilling = biz.NewAsyncBillingUsecase(
 				uc,
-				d.Redis(),
 				defaultInt(int(asyncCfg.QueueSize), 1000),
-				defaultInt(int(asyncCfg.BatchSize), 100),
-				parseDurationOrDefault(asyncCfg.BatchInterval, 5*time.Second),
 				d.SettlementTaskStore(), reporter,
 			)
 		}
@@ -235,7 +233,7 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 	}
 	writebackCtx, cancelWritebacks := context.WithCancel(context.Background())
 	writebackRedis := xdb.NewRedisClient(os.Getenv("REDIS_ADDR"), os.Getenv("REDIS_PASSWORD"))
-	quotaDelivery := service.NewQuotaWritebackDelivery(identityv1.NewIdentityServiceClient(identityConn), writebackRedis)
+	quotaDelivery := service.NewQuotaWritebackDelivery(identityv1.NewIdentityServiceClient(identityConn), sessionquota.Writer(writebackRedis))
 	writebacks := biz.NewQuotaWritebackWorker(data.NewQuotaWritebackRepo(d), quotaDelivery)
 	writebacks.Start(writebackCtx)
 	svc.EnableDurableQuotaWritebacks()

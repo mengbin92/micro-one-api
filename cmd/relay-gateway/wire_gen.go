@@ -374,7 +374,7 @@ func newApp(cfg *Config) (*kratos.App, func(), error) {
 	)
 	stopBlockerReporter := func() {}
 	if redisClient != nil {
-		redisBlocker := biz.NewRedisRuntimeBlocker(redisClient)
+		redisBlocker := data.NewRedisRuntimeBlocker(redisClient)
 		httpServer.SetRuntimeBlocker(redisBlocker)
 		stopBlockerReporter = redisBlocker.StartActiveGaugeReporter(
 			parseDurationOrDefault(cfg.Bootstrap.HybridAdaptor.RuntimeBlock.GetActiveGaugeInterval(), 30*time.Second),
@@ -382,13 +382,13 @@ func newApp(cfg *Config) (*kratos.App, func(), error) {
 				metrics.RelayRuntimeBlockActive.Set(v)
 			},
 		)
-		if redisLimiter := biz.NewRedisAccountConcurrencyLimiter(redisClient); redisLimiter != nil {
+		if redisLimiter := data.NewRedisAccountConcurrencyLimiter(redisClient); redisLimiter != nil {
 			httpServer.SetAccountConcurrencyLimiter(redisLimiter)
 		}
-		if redisRPMLimiter := biz.NewRedisAccountRPMLimiter(redisClient); redisRPMLimiter != nil {
+		if redisRPMLimiter := data.NewRedisAccountRPMLimiter(redisClient); redisRPMLimiter != nil {
 			httpServer.SetAccountRPMLimiter(redisRPMLimiter)
 		}
-		if redisUserRPMLimiter := biz.NewRedisUserRPMLimiter(redisClient); redisUserRPMLimiter != nil {
+		if redisUserRPMLimiter := data.NewRedisUserRPMLimiter(redisClient); redisUserRPMLimiter != nil {
 			httpServer.SetUserRPMLimiter(redisUserRPMLimiter)
 		}
 	}

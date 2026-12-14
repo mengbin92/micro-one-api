@@ -1,4 +1,4 @@
-package biz
+package data
 
 import (
 	"context"

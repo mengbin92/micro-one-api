@@ -62,6 +62,19 @@ while IFS='|' read -r package_path imports; do
   service_root="$(get_service_root "${package_path}")"
   pkg_layer="$(get_layer "${package_path}")"
 
+  # Driver clients belong to storage adapters. Apply the rule to production
+  # imports so test fixtures can still exercise a real data boundary.
+  if [[ "${pkg_layer}" == "biz" || "${pkg_layer}" == "service" || "${package_path}" =~ ^${module_path}/domain/[^/]+/(biz|service)(/|$) ]]; then
+    for imported in ${imports}; do
+      case "${imported}" in
+        database/sql|gorm.io/*|github.com/redis/go-redis/*)
+          echo "${package_path} imports a storage driver: ${imported}"
+          violations=1
+          ;;
+      esac
+    done
+  fi
+
   for imported in ${imports}; do
     imported_root="$(get_service_root "${imported}")"
     imported_layer="$(get_layer "${imported}")"

@@ -53,3 +53,9 @@ func Record(ctx context.Context, client *redis.Client, key, dedupeKey string, co
 	}
 	return recordUsage.Run(ctx, client, keys, costUSD, ttl.Milliseconds()).Err()
 }
+
+func Writer(client *redis.Client) func(context.Context, string, string, int64, string, float64, time.Duration) error {
+	return func(ctx context.Context, group, session string, accountID int64, reservationID string, amount float64, ttl time.Duration) error {
+		return Record(ctx, client, Key(group, session, accountID), DedupeKey(group, session, accountID, reservationID), amount, ttl)
+	}
+}

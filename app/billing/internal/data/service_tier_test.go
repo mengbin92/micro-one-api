@@ -71,7 +71,7 @@ func TestServiceTierDurableAsyncRecoveryUsesFrozenPricing(t *testing.T) {
 	// change an already persisted final settlement after a restart.
 	prices.set(biz.PricingConfig{GroupRatios: map[string]float64{"default": 100, "other": 100}, ModelPrices: map[string]biz.ModelPrice{config.Model: {InputPrice: 9, OutputPrice: 9}}})
 	require.NoError(t, db.Table("users").Where("id = ?", 7001).Update("group", "changed").Error)
-	worker := biz.NewAsyncBillingUsecase(uc, nil, 10, 1, time.Millisecond, store, nil)
+	worker := biz.NewAsyncBillingUsecase(uc, 10, store, nil)
 	defer func() { require.NoError(t, worker.Close()) }()
 	require.Eventually(t, func() bool {
 		var row settlementTaskModel
