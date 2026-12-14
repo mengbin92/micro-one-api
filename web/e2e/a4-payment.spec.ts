@@ -18,7 +18,7 @@ test('configured Native recharge, uncertain result retry and order continuation'
       return route.fulfill({ json: { success: true, data: { money_cents: 2000, wallet_amount: 200_000 * rate, multiplier: rate, version: `quote-${rate}` } } });
     }
     const body = route.request().postDataJSON();
-    expect(body).toMatchObject({ amount: '20', payment_method: 'wechat' });
+    expect(body).toMatchObject({ amount: uncertain ? '20' : '20.00', payment_method: 'wechat' });
     if (body.quote_version !== `quote-${rate}`) {
       return route.fulfill({ status: 409, json: { success: false, message: 'quote changed' } });
     }
@@ -53,6 +53,8 @@ test('configured Native recharge, uncertain result retry and order continuation'
   await expect(dialog.getByRole('img', { name: '微信支付二维码' })).toHaveCount(0);
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   uncertain = false;
+  await amount.fill('20.00');
+  await expect(submit).toBeEnabled();
   await page.getByRole('button', { name: /确认支付/ }).click();
   dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('img', { name: '微信支付二维码' })).toHaveCount(1);

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -90,7 +90,7 @@ describe('RechargePage payment methods', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
-  it('retains the attempt when the owner returns a pending order without a QR', async () => {
+  it.each(['20', '20.0', '20.00'])('retains the pending attempt for equivalent input %s', async amount => {
     const user = userEvent.setup();
     const keys: (string | null)[] = [];
     server.use(
@@ -109,6 +109,7 @@ describe('RechargePage payment methods', () => {
     expect(within(dialog).getByText('下单结果暂未确认，请先刷新订单状态。再次尝试将复用本次订单。')).toBeInTheDocument();
     expect(within(dialog).queryByTitle('微信支付二维码')).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: amount } });
     await waitFor(() => expect(screen.getByRole('button', { name: /确认支付/ })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /确认支付/ }));
     dialog = await screen.findByRole('dialog');

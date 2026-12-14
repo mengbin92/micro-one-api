@@ -41,6 +41,7 @@ interface PaymentMutationVariables {
   paymentWindow: Window | null;
   channel: string;
   amount: string;
+  moneyCents: number;
   quoteVersion: string;
 }
 
@@ -116,7 +117,7 @@ export function RechargePage() {
 
   const createPayment = useMutation({
     mutationFn: async (variables: PaymentMutationVariables) => {
-      const scope = `${variables.channel}:${variables.amount}`;
+      const scope = `${variables.channel}:${variables.moneyCents}`;
       if (attempt.current?.scope !== scope) attempt.current = { scope, key: crypto.randomUUID() };
       const res = await apiClient.post('/user/pay', {
         amount: variables.amount,
@@ -173,7 +174,7 @@ export function RechargePage() {
       paymentWindow.document.title = t("正在前往支付");
       paymentWindow.document.body.textContent = t("正在创建支付订单，请稍候...");
     }
-    createPayment.mutate({ paymentWindow, channel, amount: amountText, quoteVersion: quote.data.version });
+    createPayment.mutate({ paymentWindow, channel, amount: amountText, moneyCents: quote.data.money_cents, quoteVersion: quote.data.version });
   };
 
   return (
