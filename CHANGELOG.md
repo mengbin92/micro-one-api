@@ -7,7 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-14
+
+PATCH 修复结算一致性、会话准入、预扣租约和充值重试。升级应用前依次执行 Billing 迁移 156、157。 [发布记录](docs/releases/release-v0.50.1.md)
+
 ### Fixed
+
+- 统一同步与异步结算的载荷校验，恢复已删除 Key 的成功回执，保留永久拒绝的回写记录供核对。
+- 会话标识在预扣前校验，预扣失效会取消执行，WebSocket 终态保留独立报告的总量和缓存字段。
+- 修正多笔订阅冻结和累计分摊误差，未决充值重试按报价整数分复用幂等键。
+
+### Security
 
 - 升级 `golang.org/x/net` 至 v0.64.0，并将 CI 和 Docker 构建工具链更新至 Go 1.27.5，修复 CVE-2026-97044 和 CVE-2026-97047。
 
