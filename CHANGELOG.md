@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- 升级 `golang.org/x/net` 至 v0.64.0，并将 CI 和 Docker 构建工具链更新至 Go 1.27.5，修复 CVE-2026-97044 和 CVE-2026-97047。
+
 ## [0.50.0] - 2026-12-14
 
 MINOR 修复 WebSocket 计费、预扣期限、结算任务互斥和额度回写。新增充值报价版本校验，升级需先执行 Billing 迁移 154 和 155。 [发布记录](docs/releases/release-v0.50.0.md)

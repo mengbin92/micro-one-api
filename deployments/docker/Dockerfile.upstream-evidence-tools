@@ -1,5 +1,5 @@
 # Build locally/CI with buildx --platform linux/amd64; production never builds.
-FROM golang:1.27.2-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 RUN apk add --no-cache git make gcc musl-dev
 WORKDIR /src
 COPY go.mod go.sum ./

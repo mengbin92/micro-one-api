@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Build locally with --platform linux/amd64. No source or toolchain runs on
 # the production host. One image contains both the server and its setup client.
-FROM --platform=$BUILDPLATFORM golang:1.27.2-alpine AS source
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS source
 RUN apk add --no-cache ca-certificates git
 
 FROM source AS server

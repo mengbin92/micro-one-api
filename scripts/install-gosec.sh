@@ -24,7 +24,7 @@ trap 'rm -rf "$task_dir"' EXIT HUP INT TERM
 cat > "$task_dir/go.mod" <<EOF
 module micro-one-api/tooling/gosec
 
-go 1.27.2
+go 1.27.5
 
 require (
     github.com/securego/gosec/v2 ${GOSEC_VERSION}

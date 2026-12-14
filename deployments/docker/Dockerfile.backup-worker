@@ -1,6 +1,6 @@
 # Build on the developer machine/CI and export a static Linux host executable.
 # Protobuf generation runs natively; the C toolchain runs on the target CPU.
-FROM --platform=$BUILDPLATFORM golang:1.27.2-alpine AS proto
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS proto
 RUN apk add --no-cache make git
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -11,7 +11,7 @@ RUN make init
 COPY . .
 RUN make proto
 
-FROM golang:1.27.2-alpine AS build
+FROM golang:1.27.5-alpine AS build
 RUN apk add --no-cache gcc musl-dev
 WORKDIR /src
 COPY --from=proto /src /src

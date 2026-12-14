@@ -56,7 +56,7 @@ export PATH="$(go env GOPATH)/bin:$PATH"
 make proto
 (cd "$baseline" && make proto)
 go mod download
-docker pull golang:1.27.2-bookworm
+docker pull golang:1.27.5-bookworm
 case "$driver" in
   mysql) docker pull mysql:8.0 ;;
   postgres) docker pull postgres:18 ;;
@@ -70,7 +70,7 @@ build_binary() {
     -e GOFLAGS=-buildvcs=false \
     -v "$checkout:$checkout:ro" -w "$checkout" \
     -v "$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$cache:/root/.cache/go-build" \
-    -v "$results:$results" golang:1.27.2-bookworm \
+    -v "$results:$results" golang:1.27.5-bookworm \
     go test -c -o "$results/server-$label.test" ./internal/server \
     > "$results/build-$label.log" 2>&1
 }
@@ -81,7 +81,7 @@ for package in app/log/internal/data internal/server domain/requesttrace; do
   docker run --rm --network none --cpus=4 --memory=4g \
     -e GOFLAGS=-buildvcs=false -v "$repo_root:$repo_root:ro" -w "$repo_root" \
     -v "$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$cache:/root/.cache/go-build" \
-    -v "$results:$results" golang:1.27.2-bookworm \
+    -v "$results:$results" golang:1.27.5-bookworm \
     go test -race -c -o "$results/$binary-race.test" "./$package" \
     > "$results/build-$binary-race.log" 2>&1
 done
@@ -141,7 +141,7 @@ for label in baseline candidate; do
   if [[ "$label" == baseline ]]; then checkout="$baseline"; fi
   docker run -d --name "$measurement" --network none --cpus=4 --memory=1g --user "$(id -u):$(id -g)" \
     -v "$checkout:$checkout:ro" -w "$checkout" -v "$results:$results" \
-    golang:1.27.2-bookworm sleep infinity >/dev/null
+    golang:1.27.5-bookworm sleep infinity >/dev/null
   created_measurement=true
   if [[ "$driver" == mysql ]]; then
     docker run -d --name "$database" --network "container:$measurement" --cpus=1 --memory=1g \
@@ -175,7 +175,7 @@ for label in baseline candidate; do
     docker inspect "$database" --format '{{json .State}}' > "$results/$label-database-state.json"
     docker logs "$database" > "$results/$label-database.log" 2>&1
   fi
-  docker image inspect golang:1.27.2-bookworm --format '{{.Id}} {{.Architecture}}' > "$results/image.txt"
+  docker image inspect golang:1.27.5-bookworm --format '{{.Id}} {{.Architecture}}' > "$results/image.txt"
   sha256sum "$results/server-$label.test" > "$results/$label-binary.sha256"
   if [[ "$label" == candidate ]]; then
     for binary in data server requesttrace; do

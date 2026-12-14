@@ -4,7 +4,7 @@
 
 ## 运行
 
-需要 Go 1.27.2、Python 3.9+ 和 C 编译器（SQLite 测试依赖 CGO）。首次检出先按正常测试流程执行 `make init proto`；之后：
+需要 Go 1.27.5、Python 3.9+ 和 C 编译器（SQLite 测试依赖 CGO）。首次检出先按正常测试流程执行 `make init proto`；之后：
 
 ```bash
 make test-health
