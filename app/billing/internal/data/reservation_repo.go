@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"github.com/shopspring/decimal"
 	"micro-one-api/domain/authorization"
 	"strconv"
 	"strings"
@@ -337,35 +338,54 @@ func (r *reservationRepo) LockSubscriptionRow(ctx context.Context, tx subscripti
 // responsible for multiplying by RateMultiplier when it needs accounting
 // USD (the limit/usage comparison space).
 func (r *reservationRepo) SumActiveFrozenInTx(ctx context.Context, tx subscriptionbiz.Tx, userID string, subscriptionID, dailyStart, weeklyStart, monthlyStart int64) (float64, float64, float64, int64, error) {
-	db := txDB(tx)
-	var result struct {
-		DailyUSD   float64
-		WeeklyUSD  float64
-		MonthlyUSD float64
-		Count      int64
+	return sumFrozenWindows(ctx, tx, userID, subscriptionID, [3]int64{dailyStart, weeklyStart, monthlyStart}, nil)
+}
+
+// A SQL SUM of REAL / DOUBLE loses precision before the final floor. Stream
+// only the active holds of this locked subscription and add decimal values.
+func sumFrozenWindows(ctx context.Context, tx subscriptionbiz.Tx, userID string, subID int64, starts [3]int64, legacyMultiplier *float64) (float64, float64, float64, int64, error) {
+	columns := "subscription_daily_window_start, subscription_weekly_window_start, subscription_monthly_window_start, subscription_amount_usd, "
+	if legacyMultiplier != nil {
+		columns += "subscription_accounting_usd"
+	} else {
+		columns += "NULL"
 	}
-	res := db.WithContext(ctx).
-		Raw(`
-				SELECT
-				  COALESCE(SUM(CASE WHEN subscription_daily_window_start = ? THEN subscription_amount_usd ELSE 0 END), 0) AS daily_usd,
-				  COALESCE(SUM(CASE WHEN subscription_weekly_window_start = ? THEN subscription_amount_usd ELSE 0 END), 0) AS weekly_usd,
-				  COALESCE(SUM(CASE WHEN subscription_monthly_window_start = ? THEN subscription_amount_usd ELSE 0 END), 0) AS monthly_usd,
-				  COUNT(*) AS count
-				FROM billing_reservations
-				WHERE user_id = ?
-				  AND subscription_id = ?
-				  AND status = ?
-				  AND (
-				    subscription_daily_window_start = ? OR
-				    subscription_weekly_window_start = ? OR
-				    subscription_monthly_window_start = ?
-				  )
-			`, dailyStart, weeklyStart, monthlyStart, userID, subscriptionID, biz.ReservationStatusReserved, dailyStart, weeklyStart, monthlyStart).
-		Scan(&result)
-	if res.Error != nil {
-		return 0, 0, 0, 0, res.Error
+	rows, err := txDB(tx).WithContext(ctx).Table("billing_reservations").Select(columns).
+		Where("user_id = ? AND subscription_id = ? AND status = ?", userID, subID, biz.ReservationStatusReserved).
+		Where("subscription_daily_window_start = ? OR subscription_weekly_window_start = ? OR subscription_monthly_window_start = ?", starts[0], starts[1], starts[2]).Rows()
+	if err != nil {
+		return 0, 0, 0, 0, err
 	}
-	return result.DailyUSD, result.WeeklyUSD, result.MonthlyUSD, result.Count, nil
+	defer rows.Close()
+	var totals [3]decimal.Decimal
+	var count int64
+	for rows.Next() {
+		var windows [3]int64
+		var usd decimal.Decimal
+		var accounting *decimal.Decimal
+		if err := rows.Scan(&windows[0], &windows[1], &windows[2], &usd, &accounting); err != nil {
+			return 0, 0, 0, 0, err
+		}
+		if accounting != nil {
+			usd = *accounting
+		} else if legacyMultiplier != nil {
+			usd = usd.Mul(decimal.NewFromFloat(*legacyMultiplier))
+		}
+		usd = usd.Round(subscriptionbiz.WindowScale)
+		for i, start := range starts {
+			if windows[i] == start {
+				totals[i] = totals[i].Add(usd)
+			}
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	d, _ := totals[0].Float64()
+	w, _ := totals[1].Float64()
+	m, _ := totals[2].Float64()
+	return d, w, m, count, nil
 }
 
 func (r *reservationRepo) GetExpiredReservations(ctx context.Context) ([]*biz.Reservation, error) {
@@ -503,13 +523,8 @@ func reservationFromModel(model *reservationModel) (result *biz.Reservation, err
 // SumActiveFrozenAccountingInTx preserves each reservation's own Q. Only
 // pre-v2 rows use the legacy live multiplier because no prior evidence exists.
 func (r *reservationRepo) SumActiveFrozenAccountingInTx(ctx context.Context, tx subscriptionbiz.Tx, userID string, subscriptionID, dailyStart, weeklyStart, monthlyStart int64, legacyMultiplier float64) (float64, float64, float64, error) {
-	var sum struct{ Daily, Weekly, Monthly float64 }
-	err := txDB(tx).WithContext(ctx).Raw(`SELECT
-	 COALESCE(SUM(CASE WHEN subscription_daily_window_start = ? THEN COALESCE(subscription_accounting_usd, subscription_amount_usd * ?) ELSE 0 END), 0) AS daily,
-	 COALESCE(SUM(CASE WHEN subscription_weekly_window_start = ? THEN COALESCE(subscription_accounting_usd, subscription_amount_usd * ?) ELSE 0 END), 0) AS weekly,
-	 COALESCE(SUM(CASE WHEN subscription_monthly_window_start = ? THEN COALESCE(subscription_accounting_usd, subscription_amount_usd * ?) ELSE 0 END), 0) AS monthly
-	 FROM billing_reservations WHERE user_id = ? AND subscription_id = ? AND status = ?`, dailyStart, legacyMultiplier, weeklyStart, legacyMultiplier, monthlyStart, legacyMultiplier, userID, subscriptionID, biz.ReservationStatusReserved).Scan(&sum).Error
-	return sum.Daily, sum.Weekly, sum.Monthly, err
+	d, w, m, _, err := sumFrozenWindows(ctx, tx, userID, subscriptionID, [3]int64{dailyStart, weeklyStart, monthlyStart}, &legacyMultiplier)
+	return d, w, m, err
 }
 
 func stringPtr(s string) *string {

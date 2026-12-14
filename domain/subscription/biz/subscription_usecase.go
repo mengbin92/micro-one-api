@@ -505,7 +505,7 @@ func (uc *SubscriptionUsecase) RecordUsage(ctx context.Context, userID int64, co
 	}
 	effectiveCost := costUSD
 	if group != nil && group.RateMultiplier > 0 {
-		effectiveCost = costUSD * group.RateMultiplier
+		effectiveCost = ScaleWindowUSD(costUSD, group.RateMultiplier)
 	}
 	// Delegate the read-roll-increment to the repository so it happens atomically
 	// (single transaction / lock). Doing it here would be a lost-update race:
@@ -542,7 +542,7 @@ func (uc *SubscriptionUsecase) RecordUsageForSubscriptionInTx(ctx context.Contex
 	}
 	effectiveCost := costUSD
 	if group != nil && group.RateMultiplier > 0 {
-		effectiveCost = costUSD * group.RateMultiplier
+		effectiveCost = ScaleWindowUSD(costUSD, group.RateMultiplier)
 	}
 	return uc.repo.AddUsageByIDInTx(ctx, tx, subscriptionID, effectiveCost, now)
 }
@@ -757,12 +757,12 @@ func checkQuotaAgainstGroup(subscription *UserSubscription, group *SubscriptionG
 	// Scale the projected cost by the group's billing multiplier so the quota
 	// check charges the same amount RecordUsage will later record.
 	if group != nil && group.RateMultiplier > 0 {
-		estimated *= group.RateMultiplier
+		estimated = ScaleWindowUSD(estimated, group.RateMultiplier)
 	}
 	result := &QuotaCheckResult{Allowed: true}
-	result.Daily = makeDimension(subscription.DailyUsageUSD+estimated, group.DailyLimitUSD, 0)
-	result.Weekly = makeDimension(subscription.WeeklyUsageUSD+estimated, group.WeeklyLimitUSD, 0)
-	result.Monthly = makeDimension(subscription.MonthlyUsageUSD+estimated, group.MonthlyLimitUSD, 0)
+	result.Daily = makeDimension(AddWindowUSD(subscription.DailyUsageUSD, estimated), group.DailyLimitUSD, 0)
+	result.Weekly = makeDimension(AddWindowUSD(subscription.WeeklyUsageUSD, estimated), group.WeeklyLimitUSD, 0)
+	result.Monthly = makeDimension(AddWindowUSD(subscription.MonthlyUsageUSD, estimated), group.MonthlyLimitUSD, 0)
 	result.Reasons = make([]string, 0, 3)
 	if result.Daily.Limit != nil && result.Daily.Used > *result.Daily.Limit {
 		result.Allowed = false

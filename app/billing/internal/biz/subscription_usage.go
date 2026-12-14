@@ -53,9 +53,11 @@ func (uc *BillingUsecase) GetSubscriptionUsage(ctx context.Context, userID int64
 			frozen := []float64{d, w, m}[i]
 			dimension.Frozen = &frozen
 			if dimension.Limit != nil {
-				available := max(0, *dimension.Limit-dimension.Settled-frozen)
+				remaining := subscriptionbiz.WindowUSD(*dimension.Limit).Sub(subscriptionbiz.WindowUSD(dimension.Settled)).Sub(subscriptionbiz.WindowUSD(frozen))
+				available, _ := remaining.Float64()
+				available = max(0, available)
 				dimension.Available = &available
-				dimension.OverLimit = dimension.Settled+frozen > *dimension.Limit
+				dimension.OverLimit = remaining.IsNegative()
 			}
 		}
 		progress.UsageSource = "billing"

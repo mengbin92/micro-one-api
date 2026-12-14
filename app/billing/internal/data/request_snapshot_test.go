@@ -492,3 +492,28 @@ func TestCommittedQuotaWritebackIsDurableAndRetryable(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowSplitIndependentOfPriorHolds(t *testing.T) {
+	for _, driver := range []string{"sqlite", "mysql", "postgres"} {
+		for _, frozen := range []bool{false, true} {
+			for _, rate := range []float64{1, 0.5} {
+				t.Run(fmt.Sprintf("%s/frozen=%v/q=%g", driver, frozen, rate), func(t *testing.T) {
+					t.Setenv("BILLING_REQUEST_SNAPSHOT_V2", "true")
+					limit := map[float64]float64{1: 0.4, 0.5: 0.2}[rate]
+					uc, _, _, _, _ := snapshotBillingFixture(t, testutil.RoutingContextDB(t, driver), true, rate, limit)
+					for i, n := range []int64{1000, 2000, 1000} {
+						r, err := uc.ReserveQuota(t.Context(), "7001", fmt.Sprint("part-", i), n, "m", "1", 0, requestContext())
+						require.NoError(t, err)
+						require.Zero(t, r.BalanceAmount)
+						if !frozen || i == 2 {
+							_, _, split, err := uc.CommitQuotaWithUsageAndSplit(t.Context(), r.ReservationID, n, true, biz.LedgerUsage{PromptTokens: n})
+							require.NoError(t, err)
+							require.Equal(t, n, split.SubscriptionCost)
+							require.Zero(t, split.BalanceCost)
+						}
+					}
+				})
+			}
+		}
+	}
+}

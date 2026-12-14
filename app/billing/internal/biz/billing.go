@@ -709,7 +709,7 @@ func (uc *BillingUsecase) reserveQuotaDualTrack(
 				return err
 			}
 			r.SubscriptionAmountUSD = uc.amountToUSD(subscriptionAmount)
-			accounting, _ := decimal.NewFromFloat(r.SubscriptionAmountUSD).Mul(decimal.NewFromFloat(multiplier)).Float64()
+			accounting := subscriptionbiz.ScaleWindowUSD(r.SubscriptionAmountUSD, multiplier)
 			r.SubscriptionAccountingUSD = &accounting
 		}
 		if err := uc.reservationRepo.CreateReservationInTx(ctx, tx, r); err != nil {

@@ -51,7 +51,7 @@ func (uc *BillingUsecase) frozenAccounting(ctx context.Context, tx subscriptionb
 		return repo.SumActiveFrozenAccountingInTx(ctx, tx, userID, subID, daily, weekly, monthly, multiplier)
 	}
 	d, w, m, _, err := uc.reservationRepo.SumActiveFrozenInTx(ctx, tx, userID, subID, daily, weekly, monthly)
-	return d * multiplier, w * multiplier, m * multiplier, err
+	return subscriptionbiz.ScaleWindowUSD(d, multiplier), subscriptionbiz.ScaleWindowUSD(w, multiplier), subscriptionbiz.ScaleWindowUSD(m, multiplier), err
 }
 
 func (uc *BillingUsecase) recordReservedSubscriptionUsage(ctx context.Context, tx subscriptionbiz.Tx, r *Reservation, usd float64, now int64) error {
@@ -66,7 +66,7 @@ func (uc *BillingUsecase) recordReservedSubscriptionUsage(ctx context.Context, t
 	if !ok {
 		return ErrRequestSnapshotUnavailable
 	}
-	return recorder.RecordFrozenUsageInTx(ctx, tx, subscriptionbiz.FrozenWindowCharge{ReservationID: r.ReservationID, SubscriptionID: r.SubscriptionID, QuotaPolicyID: f.PolicyID, DailyWindowStart: r.SubscriptionDailyWindowStart, WeeklyWindowStart: r.SubscriptionWeeklyWindowStart, MonthlyWindowStart: r.SubscriptionMonthlyWindowStart, AccountingUSD: usd * f.RateMultiplier, CreatedAt: now})
+	return recorder.RecordFrozenUsageInTx(ctx, tx, subscriptionbiz.FrozenWindowCharge{ReservationID: r.ReservationID, SubscriptionID: r.SubscriptionID, QuotaPolicyID: f.PolicyID, DailyWindowStart: r.SubscriptionDailyWindowStart, WeeklyWindowStart: r.SubscriptionWeeklyWindowStart, MonthlyWindowStart: r.SubscriptionMonthlyWindowStart, AccountingUSD: subscriptionbiz.ScaleWindowUSD(usd, f.RateMultiplier), CreatedAt: now})
 }
 
 func (uc *BillingUsecase) frozenSubscriptionAbsorbAmount(ctx context.Context, tx subscriptionbiz.Tx, r *Reservation, cost int64) (int64, error) {

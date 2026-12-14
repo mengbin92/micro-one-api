@@ -46,22 +46,22 @@ func (r *Repository) AddFrozenUsageInTx(ctx context.Context, tx biz.Tx, c biz.Fr
 	sub = biz.RollUsageWindowsPure(sub, c.CreatedAt)
 	updates := map[string]any{"daily_window_start": sub.DailyWindowStart, "weekly_window_start": sub.WeeklyWindowStart, "monthly_window_start": sub.MonthlyWindowStart, "daily_usage_usd": sub.DailyUsageUSD, "weekly_usage_usd": sub.WeeklyUsageUSD, "monthly_usage_usd": sub.MonthlyUsageUSD}
 	if sub.DailyWindowStart == c.DailyWindowStart || sub.DailyWindowStart == 0 {
-		updates["daily_usage_usd"] = sub.DailyUsageUSD + c.AccountingUSD
+		updates["daily_usage_usd"] = biz.AddWindowUSD(sub.DailyUsageUSD, c.AccountingUSD)
 		updates["daily_window_start"] = c.DailyWindowStart
 	} else if c.DailyWindowStart > 0 && c.DailyWindowStart < sub.DailyWindowStart {
-		updates["daily_usage_usd"] = sub.DailyUsageUSD + c.AccountingUSD
+		updates["daily_usage_usd"] = biz.AddWindowUSD(sub.DailyUsageUSD, c.AccountingUSD)
 	}
 	if sub.WeeklyWindowStart == c.WeeklyWindowStart || sub.WeeklyWindowStart == 0 {
-		updates["weekly_usage_usd"] = sub.WeeklyUsageUSD + c.AccountingUSD
+		updates["weekly_usage_usd"] = biz.AddWindowUSD(sub.WeeklyUsageUSD, c.AccountingUSD)
 		updates["weekly_window_start"] = c.WeeklyWindowStart
 	} else if c.WeeklyWindowStart > 0 && c.WeeklyWindowStart < sub.WeeklyWindowStart {
-		updates["weekly_usage_usd"] = sub.WeeklyUsageUSD + c.AccountingUSD
+		updates["weekly_usage_usd"] = biz.AddWindowUSD(sub.WeeklyUsageUSD, c.AccountingUSD)
 	}
 	if sub.MonthlyWindowStart == c.MonthlyWindowStart || sub.MonthlyWindowStart == 0 {
-		updates["monthly_usage_usd"] = sub.MonthlyUsageUSD + c.AccountingUSD
+		updates["monthly_usage_usd"] = biz.AddWindowUSD(sub.MonthlyUsageUSD, c.AccountingUSD)
 		updates["monthly_window_start"] = c.MonthlyWindowStart
 	} else if c.MonthlyWindowStart > 0 && c.MonthlyWindowStart < sub.MonthlyWindowStart {
-		updates["monthly_usage_usd"] = sub.MonthlyUsageUSD + c.AccountingUSD
+		updates["monthly_usage_usd"] = biz.AddWindowUSD(sub.MonthlyUsageUSD, c.AccountingUSD)
 	}
 	updates["updated_at"] = c.CreatedAt
 	return db.Model(&subscriptionModel{}).Where("id = ?", c.SubscriptionID).Updates(updates).Error

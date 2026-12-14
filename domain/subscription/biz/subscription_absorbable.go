@@ -5,6 +5,24 @@ import (
 	"math"
 )
 
+// Window accounting follows migration 048. Float fields are storage/API
+// boundaries only; normalize their persisted precision before arithmetic.
+const WindowScale int32 = 8
+
+func WindowUSD(value float64) decimal.Decimal {
+	return decimal.NewFromFloat(value).Round(WindowScale)
+}
+
+func ScaleWindowUSD(usd, multiplier float64) float64 {
+	amount, _ := WindowUSD(usd).Mul(decimal.NewFromFloat(multiplier)).Round(WindowScale).Float64()
+	return amount
+}
+
+func AddWindowUSD(used, delta float64) float64 {
+	amount, _ := WindowUSD(used).Add(WindowUSD(delta)).Float64()
+	return amount
+}
+
 // AbsorbableWindow captures the rolled state of a subscription's rolling
 // window plus the matching group limits. It is the input to the
 // ComputeAbsorbablePure function.
@@ -90,7 +108,7 @@ func ComputeAbsorbablePure(window AbsorbableWindow, rateMultiplier float64, froz
 		if !math.IsNaN(*limit) && !math.IsInf(*limit, 0) && !math.IsNaN(usage) &&
 			!math.IsInf(usage, 0) && !math.IsNaN(frozen) && !math.IsInf(frozen, 0) {
 			remaining = decimal.Max(decimal.Zero,
-				decimal.NewFromFloat(*limit).Sub(decimal.NewFromFloat(usage)).Sub(decimal.NewFromFloat(frozen)))
+				decimal.NewFromFloat(*limit).Sub(WindowUSD(usage)).Sub(WindowUSD(frozen)))
 		}
 		if result.remaining == nil || remaining.LessThan(*result.remaining) {
 			result.remaining = &remaining

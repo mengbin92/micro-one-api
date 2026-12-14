@@ -184,6 +184,12 @@ func (r *Repository) GetByIDInTx(ctx context.Context, tx biz.Tx, subscriptionID 
 	return r.getByIDInTxDB(ctx, txDB(tx), subscriptionID)
 }
 
+func addWindowUsage(sub *biz.UserSubscription, cost float64) {
+	sub.DailyUsageUSD = biz.AddWindowUSD(sub.DailyUsageUSD, cost)
+	sub.WeeklyUsageUSD = biz.AddWindowUSD(sub.WeeklyUsageUSD, cost)
+	sub.MonthlyUsageUSD = biz.AddWindowUSD(sub.MonthlyUsageUSD, cost)
+}
+
 // addUsageByIDInTxDB performs the same read-roll-increment as
 // addUsageDB, but operates on an explicit subscription id (not the
 // user's active subscription) and inside the caller's transaction. The
@@ -203,9 +209,7 @@ func (r *Repository) addUsageByIDInTxDB(ctx context.Context, tx *gorm.DB, subscr
 	}
 	sub := subscriptionFromModel(&model)
 	rolled := biz.RollUsageWindows(&sub, now)
-	rolled.DailyUsageUSD += costUSD
-	rolled.WeeklyUsageUSD += costUSD
-	rolled.MonthlyUsageUSD += costUSD
+	addWindowUsage(rolled, costUSD)
 	return tx.Model(&subscriptionModel{}).Where("id = ?", subscriptionID).Updates(map[string]any{
 		"daily_usage_usd":      rolled.DailyUsageUSD,
 		"weekly_usage_usd":     rolled.WeeklyUsageUSD,
@@ -252,9 +256,7 @@ func (r *Repository) addUsageDB(ctx context.Context, userID int64, costUSD float
 		}
 		sub := subscriptionFromModel(&model)
 		rolled := biz.RollUsageWindows(&sub, now)
-		rolled.DailyUsageUSD += costUSD
-		rolled.WeeklyUsageUSD += costUSD
-		rolled.MonthlyUsageUSD += costUSD
+		addWindowUsage(rolled, costUSD)
 		return tx.Model(&subscriptionModel{}).Where("id = ?", model.ID).Updates(map[string]any{
 			"daily_usage_usd":      rolled.DailyUsageUSD,
 			"weekly_usage_usd":     rolled.WeeklyUsageUSD,
@@ -283,9 +285,7 @@ func (r *Repository) addUsageMemory(ctx context.Context, userID int64, costUSD f
 		return biz.ErrSubscriptionNotFound
 	}
 	rolled := biz.RollUsageWindows(chosen, now)
-	rolled.DailyUsageUSD += costUSD
-	rolled.WeeklyUsageUSD += costUSD
-	rolled.MonthlyUsageUSD += costUSD
+	addWindowUsage(rolled, costUSD)
 	rolled.UpdatedAt = now
 	r.subscriptions[chosen.ID] = rolled
 	return nil
