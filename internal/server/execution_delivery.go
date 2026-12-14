@@ -20,16 +20,17 @@ import (
 )
 
 type durableAttempt struct {
-	expiry     *time.Timer
-	retire     sync.Once
-	finalEvent *execution.Event
-	mu         sync.Mutex
-	intent     execution.Intent
-	last       *evidence.Record
-	sequence   int64
-	sent       bool
-	err        error
-	delivery   *relaybiz.ExecutionDelivery
+	durableQuotaWritebacks bool
+	expiry                 *time.Timer
+	retire                 sync.Once
+	finalEvent             *execution.Event
+	mu                     sync.Mutex
+	intent                 execution.Intent
+	last                   *evidence.Record
+	sequence               int64
+	sent                   bool
+	err                    error
+	delivery               *relaybiz.ExecutionDelivery
 }
 
 func (s *HTTPServer) SetExecutionDelivery(d *relaybiz.ExecutionDelivery) { s.executionDelivery = d }
@@ -120,7 +121,7 @@ func (s *HTTPServer) prepareDurableAttempt(ctx context.Context, resp *billingv1.
 		s.executionActive.Add(-1)
 		return err
 	}
-	a := &durableAttempt{intent: i, delivery: s.executionDelivery}
+	a := &durableAttempt{intent: i, delivery: s.executionDelivery, durableQuotaWritebacks: resp.GetDurableQuotaWritebacks()}
 	actual, loaded := s.executionAttempts.LoadOrStore(resp.RequestId, a)
 	if loaded {
 		a = actual.(*durableAttempt)
@@ -184,7 +185,7 @@ func (s *HTTPServer) durableCommit(ctx context.Context, req *billingv1.CommitQuo
 	if err != nil {
 		return nil, err
 	}
-	return &billingv1.CommitQuotaResponse{Success: r.SettlementAccepted, AsyncEnqueued: r.SettlementAccepted && !r.Settled, CommittedAmount: r.Amount, SettlementReceipt: &billingv1.SettlementReceipt{Version: 1, EventId: e.ID, PayloadSha256: r.Digest, Received: r.Received, SettlementAccepted: r.SettlementAccepted, Settled: r.Settled, Status: r.Status}}, nil
+	return &billingv1.CommitQuotaResponse{DurableQuotaWritebacks: a.durableQuotaWritebacks, Success: r.SettlementAccepted, AsyncEnqueued: r.SettlementAccepted && !r.Settled, CommittedAmount: r.Amount, SettlementReceipt: &billingv1.SettlementReceipt{Version: 1, EventId: e.ID, PayloadSha256: r.Digest, Received: r.Received, SettlementAccepted: r.SettlementAccepted, Settled: r.Settled, Status: r.Status}}, nil
 }
 
 func executionPilot(kind, channel string, account int64, model string) bool {

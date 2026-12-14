@@ -380,6 +380,11 @@ func orchestratorUsageLogInput(h httpRelayLifecycleHooks, plan *relaybiz.RelayPl
 		SubscriptionAccountID: subscriptionAccountIDFromPlan(plan),
 		ElapsedTime:           latency.Milliseconds(),
 		IsStream:              stream,
+		Group:                 plan.Auth.Group,
+		SessionHash:           req.SessionHash,
+	}
+	if plan.Account != nil && plan.Account.ID == input.SubscriptionAccountID {
+		input.SessionWindowLimitUSD = plan.Account.SessionWindowLimitUSD
 	}
 	// §5.3 dual-write: legacy token fields keep their old (reported) meanings;
 	// the envelope rides along for the v1 producer path.

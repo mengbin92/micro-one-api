@@ -325,6 +325,7 @@ func init() {
 		RelayRuntimeBlockActive,
 		RelayAccountConcurrencyFallbackTotal,
 		RelayAccountRPMFallbackTotal,
+		RelaySessionWindowFallbackTotal,
 		RelayAccountPoolChecksTotal,
 		RelayUpstreamPassthroughTotal,
 		TokenUsageParseAnomaly,

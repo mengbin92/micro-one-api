@@ -17,11 +17,12 @@ import (
 )
 
 type grpcDurableAttempt struct {
-	mu       sync.Mutex
-	intent   execution.Intent
-	last     *evidence.Record
-	sequence int64
-	err      error
+	durableQuotaWritebacks bool
+	mu                     sync.Mutex
+	intent                 execution.Intent
+	last                   *evidence.Record
+	sequence               int64
+	err                    error
 }
 
 func (s *RelayGrpcService) SetExecutionDelivery(d *relaybiz.ExecutionDelivery) {
@@ -61,7 +62,7 @@ func (s *RelayGrpcService) admitNativeExecution(ctx context.Context, res *billin
 		}
 		return ctx, nil, err
 	}
-	a := &grpcDurableAttempt{intent: i}
+	a := &grpcDurableAttempt{intent: i, durableQuotaWritebacks: res.GetDurableQuotaWritebacks()}
 	ctx = evidence.WithDurableRecorder(ctx, func() error { a.mu.Lock(); defer a.mu.Unlock(); return a.err }, func(r evidence.Record) error {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -99,5 +100,5 @@ func (s *RelayGrpcService) commitNativeExecution(ctx context.Context, a *grpcDur
 		return nil, total, err
 	}
 	_, _ = s.channelClient.RecordUsageSemanticVerdict(call, &channelv1.RecordUsageSemanticVerdictRequest{SourceKind: a.intent.SourceKind, SourceId: a.intent.SourceID, UpstreamModelId: a.intent.Model, AdapterProtocol: usage.Envelope.Protocol, ParseStatus: usage.Envelope.ParseStatus, Reason: usage.Envelope.DecisionReason})
-	return &billingv1.CommitQuotaResponse{Success: r.SettlementAccepted, AsyncEnqueued: r.SettlementAccepted && !r.Settled, CommittedAmount: r.Amount}, total, nil
+	return &billingv1.CommitQuotaResponse{DurableQuotaWritebacks: a.durableQuotaWritebacks, Success: r.SettlementAccepted, AsyncEnqueued: r.SettlementAccepted && !r.Settled, CommittedAmount: r.Amount}, total, nil
 }

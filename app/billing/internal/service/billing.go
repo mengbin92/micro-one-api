@@ -40,12 +40,13 @@ type BillingService struct {
 	ownerAuth  *authz.Client
 	commerceUc *biz.SubscriptionCommerce
 	billingv1.UnimplementedBillingServiceServer
-	uc             *biz.BillingUsecase
-	asyncUc        *biz.AsyncBillingUsecase // optional; nil = synchronous path
-	reporter       biz.SettlementSideEffectReporter
-	paymentUc      *biz.PaymentUsecase
-	alipayVerifier biz.PaymentNotifyVerifier
-	wechatVerifier biz.WechatPaymentProvider
+	uc                     *biz.BillingUsecase
+	asyncUc                *biz.AsyncBillingUsecase // optional; nil = synchronous path
+	reporter               biz.SettlementSideEffectReporter
+	durableQuotaWritebacks bool
+	paymentUc              *biz.PaymentUsecase
+	alipayVerifier         biz.PaymentNotifyVerifier
+	wechatVerifier         biz.WechatPaymentProvider
 	// expectedAlipayAppID is the locally-configured Alipay merchant app id.
 	// HandleAlipayNotify cross-checks it against the app_id carried in the
 	// signature-verified notify params to catch order-substitution /
@@ -113,6 +114,10 @@ func (s *BillingService) SetSettlementSideEffectReporter(reporter biz.Settlement
 	s.reporter = reporter
 }
 
+func (s *BillingService) EnableDurableQuotaWritebacks() {
+	s.durableQuotaWritebacks = true
+}
+
 func (s *BillingService) ReserveQuota(ctx context.Context, req *billingv1.ReserveQuotaRequest) (*billingv1.ReserveQuotaResponse, error) {
 	if req == nil || req.UserId == "" || req.RequestId == "" || req.Model == "" || req.EstimatedTokens < 0 {
 		return nil, biz.ErrRoutingContextInvalid
@@ -174,6 +179,7 @@ func (s *BillingService) ReserveQuota(ctx context.Context, req *billingv1.Reserv
 	// display USD when needed.
 	resp := &billingv1.ReserveQuotaResponse{
 		ServiceTierContractVersion: 1,
+		DurableQuotaWritebacks:     s.durableQuotaWritebacks,
 		RootRequestId:              reservation.RootRequestID,
 		AttemptNumber:              reservation.AttemptNumber,
 		RequestId:                  reservation.RequestID,
@@ -285,6 +291,9 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	if len(req.ActualServiceTier) > 64 || (req.ServiceTierStatus != "" && req.ServiceTierStatus != "reported" && req.ServiceTierStatus != "missing" && req.ServiceTierStatus != "unknown" && req.ServiceTierStatus != "conflict") {
 		return nil, biz.ErrServiceTierUnsupported
 	}
+	if req.GetQuotaTokenId() < 0 || len(req.GetSessionGroup()) > 128 || len(req.GetSessionHash()) > 256 || req.GetSessionWindowSeconds() < 0 || req.GetSessionWindowSeconds() > 86400 {
+		return nil, biz.ErrSettlementReceiptInvalid
+	}
 	usage := billingdto.CommitUsage(req)
 
 	task := &biz.SettleTask{
@@ -319,7 +328,7 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	// request (Success=false) we never enqueue: a release must be
 	// synchronous so the caller observes the released reservation and does
 	// not proceed against a frozen amount.
-	if s.asyncUc != nil && req.Success && req.ActualAudioUnits == 0 {
+	if s.asyncUc != nil && req.Success && req.ActualAudioUnits == 0 && !req.GetRequireFinalAmount() {
 		// Code-review 2026-07-30 billing-L2: a missing reservation_id on the
 		// success path is a client contract violation that previously let the
 		// request through with a provisional success while the worker's
@@ -341,9 +350,10 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 			return &billingv1.CommitQuotaResponse{Success: false, ErrorMessage: fmt.Sprintf("async settlement not accepted: %v", err)}, nil
 		}
 		return &billingv1.CommitQuotaResponse{
-			Success:         true,
-			CommittedAmount: 0, // provisional; authoritative amount written by the worker
-			AsyncEnqueued:   true,
+			Success:                true,
+			CommittedAmount:        0, // provisional; authoritative amount written by the worker
+			AsyncEnqueued:          true,
+			DurableQuotaWritebacks: s.durableQuotaWritebacks,
 		}, nil
 	}
 
@@ -381,11 +391,12 @@ func (s *BillingService) CommitQuota(ctx context.Context, req *billingv1.CommitQ
 	}
 
 	return &billingv1.CommitQuotaResponse{
-		Success:          true,
-		CommittedAmount:  committedAmount,
-		RefundAmount:     refundAmount,
-		SubscriptionCost: result.SubscriptionCost,
-		BalanceCost:      result.BalanceCost,
+		Success:                true,
+		CommittedAmount:        committedAmount,
+		RefundAmount:           refundAmount,
+		SubscriptionCost:       result.SubscriptionCost,
+		DurableQuotaWritebacks: s.durableQuotaWritebacks,
+		BalanceCost:            result.BalanceCost,
 	}, nil
 }
 

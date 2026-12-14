@@ -30,6 +30,7 @@ type routingWSTurns struct {
 	responseID       string
 	completed        map[string]struct{}
 	responseConflict bool
+	beforeAdmit      func(context.Context) error
 	admit            func(context.Context, []byte) (*billingv1.ReserveQuotaResponse, []byte, error)
 }
 
@@ -136,6 +137,14 @@ func (s *HTTPServer) newRoutingWSTurns(token, clientModel, resolvedModel string,
 	initialChannel := *channel
 	turns := &routingWSTurns{active: first, execution: &initialChannel}
 	admitExecution := func(ctx context.Context) error {
+		if err := s.checkUserRPM(ctx, plan.Auth.UserID); err != nil {
+			return err
+		}
+		if turns.beforeAdmit != nil {
+			if err := turns.beforeAdmit(ctx); err != nil {
+				return err
+			}
+		}
 		candidate := *channel
 		candidate.HealthProbeID = ""
 		admitted, err := s.relayUsecase.AdmitUpstreamExecution(ctx, &candidate)

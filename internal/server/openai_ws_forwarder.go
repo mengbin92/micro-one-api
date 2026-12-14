@@ -693,15 +693,14 @@ func (s *HTTPServer) runResponsesWSRelayWithFailover(
 			// response.create frames keep its slot but need their own RPM and
 			// session-window admission before reserving quota.
 			account := attemptPlan.Account
-			admitTurn := v2Turns.admit
-			v2Turns.admit = func(ctx context.Context, payload []byte) (*billingv1.ReserveQuotaResponse, []byte, error) {
+			v2Turns.beforeAdmit = func(ctx context.Context) error {
 				if s.accountRPM != nil && !s.accountRPM.TryAcquire(ctx, account.ID, account.RPMLimit) {
-					return nil, nil, fmt.Errorf("subscription account %d at rpm limit", account.ID)
+					return fmt.Errorf("subscription account %d at rpm limit", account.ID)
 				}
 				if s.sessionWindow != nil && s.sessionWindow.Exceeded(ctx, attemptPlan.Auth.Group, sessionHash, account.ID, account.SessionWindowLimitUSD) {
-					return nil, nil, fmt.Errorf("subscription account %d at session window limit", account.ID)
+					return fmt.Errorf("subscription account %d at session window limit", account.ID)
 				}
-				return admitTurn(ctx, payload)
+				return nil
 			}
 		}
 		// Per-turn usage logging / quota commit. Closure captures the current

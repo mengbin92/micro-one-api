@@ -207,6 +207,7 @@ func (s *RelayGrpcService) ChatCompletion(ctx context.Context, req *relayv1.Chat
 			UpstreamModelId:  resolvedModel,
 			PromptTokens:     int64(resp.Usage.PromptTokens),
 			CompletionTokens: int64(resp.Usage.CompletionTokens),
+			QuotaTokenId:     plan.Auth.TokenID,
 		}
 		var commitResp *billingv1.CommitQuotaResponse
 		var commitErr error
@@ -244,19 +245,12 @@ func (s *RelayGrpcService) ChatCompletion(ctx context.Context, req *relayv1.Chat
 		if modelErr != nil || modelResp == nil || !modelResp.GetSuccess() {
 			applogger.Log.Warn("grpc model usage record failed", zap.String("reservation_id", reservation.ReservationId), zap.Error(modelErr))
 		}
-		if plan.Auth != nil && plan.Auth.TokenID > 0 && actualTokens > 0 {
+		if !commitResp.GetDurableQuotaWritebacks() && plan.Auth != nil && plan.Auth.TokenID > 0 && actualTokens > 0 {
 			quotaResp, quotaErr := s.identityClient.ConsumeTokenQuota(ctx, &identityv1.ConsumeTokenQuotaRequest{
 				UserId: plan.Auth.UserID, TokenId: plan.Auth.TokenID, Amount: actualTokens, ReservationId: reservation.ReservationId,
 			})
 			if quotaErr != nil || quotaResp == nil || !quotaResp.GetSuccess() {
 				applogger.Log.Warn("grpc token quota record failed", zap.String("reservation_id", reservation.ReservationId), zap.Error(quotaErr))
-				message := "token quota record failed"
-				if quotaErr != nil {
-					message = quotaErr.Error()
-				} else if quotaResp != nil && quotaResp.GetMessage() != "" {
-					message = quotaResp.GetMessage()
-				}
-				return relaybiz.MarkPostForwardError(fmt.Errorf("%s", message))
 			}
 		}
 		if s.logClient != nil {

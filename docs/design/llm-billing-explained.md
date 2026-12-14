@@ -294,3 +294,11 @@ subscription:<上游订阅账号ID>:<上游模型ID>
 仅当前持有者能完成或重排任务。Billing 装配任务仓储及 Channel 上报器后
 才启动异步恢复，每个恢复线程一次认领一项。升级时先迁移三库对应的
 `154_add_settlement_claim_id.sql`，停止旧 Billing 实例的异步 worker 后再启动新实例。
+
+### Key 和会话额度的持久回写
+
+Billing 在最终账本事务中登记 Key 用量和适用的会话窗口成本，成功受理
+异步任务时不会提前扣 Key。回写使用原预扣标识，超时或进程重启后
+重新认领。Identity 消费去重和 Redis 脚本保证重复投递只累计一次。
+HTTP、gRPC 和原生执行都使用最终账本事务。上新 Billing 前先应用三库
+对应的 `155_create_billing_quota_writebacks.sql`。

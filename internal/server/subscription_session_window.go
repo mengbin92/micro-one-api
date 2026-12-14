@@ -2,16 +2,14 @@ package server
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"micro-one-api/platform/metrics"
+	"micro-one-api/platform/sessionquota"
 )
-
-const subscriptionSessionWindowKeyPrefix = "subscription_account:session_window:"
-const subscriptionSessionWindowDedupePrefix = "subscription_account:session_window_dedupe:"
 
 // subscriptionSessionWindowStore enforces a per-session spend ceiling against
 // a shared Redis key. The in-memory maps are the fail-open fallback (code-
@@ -45,7 +43,7 @@ func (s *subscriptionSessionWindowStore) Exceeded(ctx context.Context, group, se
 	if s == nil || accountID <= 0 || limitUSD <= 0 || strings.TrimSpace(sessionHash) == "" {
 		return false
 	}
-	key := sessionWindowKey(group, sessionHash, accountID)
+	key := sessionquota.Key(group, sessionHash, accountID)
 	if s.rdb != nil {
 		rCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
@@ -54,6 +52,7 @@ func (s *subscriptionSessionWindowStore) Exceeded(ctx context.Context, group, se
 			return used >= limitUSD
 		}
 		if err != redis.Nil {
+			metrics.RelaySessionWindowFallbackTotal.WithLabelValues("read").Inc()
 			return s.memoryExceeded(key, limitUSD)
 		}
 	}
@@ -67,27 +66,16 @@ func (s *subscriptionSessionWindowStore) RecordUsage(ctx context.Context, group,
 	if ttl <= 0 {
 		ttl = openAIWSStickyTTL
 	}
-	key := sessionWindowKey(group, sessionHash, accountID)
-	dedupeKey := sessionWindowDedupeKey(group, sessionHash, accountID, reservationID)
+	key := sessionquota.Key(group, sessionHash, accountID)
+	dedupeKey := sessionquota.DedupeKey(group, sessionHash, accountID, reservationID)
 	if s.rdb != nil {
 		rCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		dedupeOK := true
-		if dedupeKey != "" {
-			set, err := s.rdb.SetNX(rCtx, dedupeKey, "1", ttl).Result()
-			if err == nil && !set {
-				cancel()
-				return
-			}
-			dedupeOK = err == nil
-		}
-		if dedupeOK {
-			if _, incrErr := s.rdb.IncrByFloat(rCtx, key, costUSD).Result(); incrErr == nil {
-				_ = s.rdb.Expire(rCtx, key, ttl).Err()
-				cancel()
-				return
-			}
-		}
+		err := sessionquota.Record(rCtx, s.rdb, key, dedupeKey, costUSD, ttl)
 		cancel()
+		if err == nil {
+			return
+		}
+		metrics.RelaySessionWindowFallbackTotal.WithLabelValues("write").Inc()
 	}
 	s.recordMemory(key, dedupeKey, costUSD, ttl)
 }
@@ -140,16 +128,4 @@ func (s *subscriptionSessionWindowStore) sweepLocked(now time.Time) {
 			delete(s.seen, key)
 		}
 	}
-}
-
-func sessionWindowKey(group, sessionHash string, accountID int64) string {
-	return subscriptionSessionWindowKeyPrefix + strings.TrimSpace(group) + ":" + normalizeStickyResponseID(sessionHash) + ":" + strconv.FormatInt(accountID, 10)
-}
-
-func sessionWindowDedupeKey(group, sessionHash string, accountID int64, reservationID string) string {
-	reservationID = strings.TrimSpace(reservationID)
-	if reservationID == "" {
-		return ""
-	}
-	return subscriptionSessionWindowDedupePrefix + strings.TrimSpace(group) + ":" + normalizeStickyResponseID(sessionHash) + ":" + strconv.FormatInt(accountID, 10) + ":" + reservationID
 }

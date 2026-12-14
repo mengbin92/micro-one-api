@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	authz "micro-one-api/platform/authz"
+	"micro-one-api/platform/database/xdb"
 	"micro-one-api/platform/security/serviceidentity"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	channelv1 "micro-one-api/api/channel/v1"
+	identityv1 "micro-one-api/api/identity/v1"
 	notifyv1 "micro-one-api/api/notify/v1"
 	"micro-one-api/app/billing/internal/biz"
 	"micro-one-api/app/billing/internal/data"
@@ -223,6 +225,21 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 	svc.SetSettlementSideEffectReporter(reporter)
 	svc.SetAsyncBillingUsecase(asyncBilling)
 
+	identityEndpoint := os.Getenv("IDENTITY_GRPC_ENDPOINT")
+	if identityEndpoint == "" {
+		identityEndpoint = "identity-service:9001"
+	}
+	identityConn, err := grpc.NewClient(identityEndpoint, grpc.WithStatsHandler(xgrpc.ClientStatsHandler()), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithPerRPCCredentials(grpcauth.NewInsecureTokenAuth(serviceidentity.ClientToken())))
+	if err != nil {
+		panic(err)
+	}
+	writebackCtx, cancelWritebacks := context.WithCancel(context.Background())
+	writebackRedis := xdb.NewRedisClient(os.Getenv("REDIS_ADDR"), os.Getenv("REDIS_PASSWORD"))
+	quotaDelivery := service.NewQuotaWritebackDelivery(identityv1.NewIdentityServiceClient(identityConn), writebackRedis)
+	writebacks := biz.NewQuotaWritebackWorker(data.NewQuotaWritebackRepo(d), quotaDelivery)
+	writebacks.Start(writebackCtx)
+	svc.EnableDurableQuotaWritebacks()
+
 	// Build the optional notify-worker gRPC client. When the endpoint is empty
 	// or alerts are disabled, leave the notifier nil so no notification is
 	// created and no downstream "sent" state can be inferred.
@@ -336,6 +353,12 @@ func newApp(cfg *Config, d *data.Data, reg registrarResult) (*kratos.App, func()
 
 	_ = fmt.Sprintf // keep fmt import used; the real error paths are handled above
 	return app, func() {
+		cancelWritebacks()
+		writebacks.Wait()
+		if writebackRedis != nil {
+			_ = writebackRedis.Close()
+		}
+		_ = identityConn.Close()
 		_ = ownerAuth.Close()
 		cancel()
 		// Drain accepted settlements while their database and pricing evidence

@@ -1288,6 +1288,9 @@ func (uc *BillingUsecase) commitQuotaDualTrack(ctx context.Context, reservationI
 		if err := uc.reservationRepo.SetActualCostInTx(ctx, tx, reservationID, actualCost); err != nil {
 			return fmt.Errorf("persist actual cost: %w", err)
 		}
+		if err := uc.queueQuotaWriteback(ctx, tx, reservation, usage, actualTokens, actualCost); err != nil {
+			return err
+		}
 		// Final CAS to committed.
 		won, err = uc.reservationRepo.CASReservationStatus(ctx, tx, reservationID, ReservationStatusCommitting, ReservationStatusCommitted)
 		if err != nil {

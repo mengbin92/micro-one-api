@@ -379,6 +379,12 @@ func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID 
 		req.ElapsedTime = detail.ElapsedTime
 		req.IsStream = detail.IsStream
 		req.SubscriptionAccountId = detail.SubscriptionAccountID
+		req.QuotaTokenId = detail.TokenID
+		if detail.SubscriptionAccountID > 0 && detail.SessionWindowLimitUSD > 0 && strings.TrimSpace(detail.SessionHash) != "" {
+			req.RequireFinalAmount = true
+			req.SessionGroup, req.SessionHash = detail.Group, detail.SessionHash
+			req.SessionWindowSeconds = min(86400, max(1, int64(s.openAIWSStickyTTL()/time.Second)))
+		}
 		// v0.11.0 Phase 2 §2.2: stable upstream cost-key inputs.
 		req.UpstreamModelId = detail.UpstreamModelID
 		req.SourceKind = detail.SourceKind
@@ -473,7 +479,9 @@ func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID 
 			s.recordChannelUsageFromDetail(ctx, details[0], actualTokens, reservationID)
 			s.recordModelUsage(ctx, details[0].ModelName, actualTokens, details[0].ElapsedTime, false)
 			// High #5: consume per-key token quota even on the async path.
-			s.consumeTokenQuota(ctx, details[0].UserID, details[0].TokenID, actualTokens, reservationID)
+			if !resp.GetDurableQuotaWritebacks() {
+				s.consumeTokenQuota(ctx, details[0].UserID, details[0].TokenID, actualTokens, reservationID)
+			}
 		}
 		recordRelayQuotaOutcome(ctx, "commit_async")
 		return resp, nil
@@ -494,7 +502,9 @@ func (s *HTTPServer) commitQuotaWithResponse(ctx context.Context, reservationID 
 		s.recordSubscriptionUsage(ctx, detail.UserID, actualTokens)
 		// Enforce per-key quota after billing settles. Persistent identity
 		// failures fail-close this token in the relay until validation recovers.
-		s.consumeTokenQuota(ctx, detail.UserID, detail.TokenID, actualTokens, reservationID)
+		if !resp.GetDurableQuotaWritebacks() {
+			s.consumeTokenQuota(ctx, detail.UserID, detail.TokenID, actualTokens, reservationID)
+		}
 	}
 	// Exactly one quota outcome per settlement. A recovered commit keeps its
 	// own label for operator visibility instead of adding a second increment.

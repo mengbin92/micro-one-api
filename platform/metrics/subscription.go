@@ -263,3 +263,10 @@ var SubscriptionQuotaAlertsTotal = prometheus.NewCounterVec(
 	},
 	[]string{"kind", "result"},
 )
+
+var RelaySessionWindowFallbackTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Namespace: "micro_one_api",
+	Subsystem: "relay",
+	Name:      "subscription_session_window_fallback_total",
+	Help:      "Session quota operations that used the per-process fallback",
+}, []string{"operation"})

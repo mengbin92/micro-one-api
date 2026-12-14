@@ -448,3 +448,39 @@ func TestPartialSubscriptionChargeUsesExactAmount(t *testing.T) {
 	require.EqualValues(t, 791, split.BalanceCost)
 	require.EqualValues(t, 209, split.SubscriptionCost)
 }
+
+func TestCommittedQuotaWritebackIsDurableAndRetryable(t *testing.T) {
+	t.Setenv("BILLING_REQUEST_SNAPSHOT_V2", "true")
+	db := testutil.RoutingContextDB(t, "sqlite")
+	uc, _, d, _, _ := snapshotBillingFixture(t, db, false, 1, 0)
+	ctx := t.Context()
+	r, err := uc.ReserveQuota(ctx, "7001", "writeback", 1000, "m", "1", 0, requestContext())
+	require.NoError(t, err)
+	usage := biz.LedgerUsage{PromptTokens: 1000, QuotaTokenID: r.RequestSnapshot.Routing.TokenID}
+	require.Positive(t, usage.QuotaTokenID)
+	for range 2 {
+		_, _, err = uc.CommitQuotaWithUsage(ctx, r.ReservationID, 1000, true, usage)
+		require.NoError(t, err)
+	}
+	store := NewQuotaWritebackRepo(d)
+	now := time.Now().Add(time.Second)
+	first, err := store.ClaimQuotaWriteback(ctx, now)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.Equal(t, r.ReservationID, first.ReservationID)
+	require.EqualValues(t, 7001, first.UserID)
+	require.EqualValues(t, 1000, first.Tokens)
+	task, err := store.ClaimQuotaWriteback(ctx, now)
+	require.NoError(t, err)
+	require.Nil(t, task)
+	restarted := NewQuotaWritebackRepo(d)
+	task, err = restarted.ClaimQuotaWriteback(ctx, now.Add(61*time.Second))
+	require.NoError(t, err)
+	require.NotNil(t, task)
+	require.Equal(t, first.ReservationID, task.ReservationID)
+	require.NoError(t, restarted.AcknowledgeQuotaWriteback(ctx, *first))
+	require.NoError(t, restarted.AcknowledgeQuotaWriteback(ctx, *task))
+	task, err = restarted.ClaimQuotaWriteback(ctx, now.Add(time.Hour))
+	require.NoError(t, err)
+	require.Nil(t, task)
+}

@@ -1394,7 +1394,7 @@ func (r *Repository) recordSubscriptionAccountQuotaUsageDB(ctx context.Context, 
 			"quota_daily_window_start":  account.QuotaDailyWindowStart,
 			"quota_weekly_used_usd":     account.QuotaWeeklyUsedUSD,
 			"quota_weekly_window_start": account.QuotaWeeklyWindowStart,
-			"last_used_at":              usage.OccurredAt.Unix(),
+			"last_used_at":              account.LastUsedAt,
 			"updated_at":                now(),
 		}).Error
 	})
@@ -1462,7 +1462,13 @@ func (r *Repository) resetSubscriptionAccountQuotaDB(ctx context.Context, accoun
 	if updates == nil {
 		return nil
 	}
-	updates["updated_at"] = now()
+	resetAt := now()
+	for _, key := range []string{"quota_5h_window_start", "quota_daily_window_start", "quota_weekly_window_start"} {
+		if _, reset := updates[key]; reset {
+			updates[key] = resetAt
+		}
+	}
+	updates["updated_at"] = resetAt
 	return authzquery.RunInTx(ctx, r.db, 3, func(ctx context.Context, tx *gorm.DB) error {
 		if err := r.checkResourceTx(ctx, tx, accountID, "", true, "channel.account.quota.reset"); err != nil {
 			return err
@@ -2608,17 +2614,26 @@ func applySubscriptionAccountQuotaUsage(account *biz.SubscriptionAccount, costUS
 		account.QuotaDailyUsedUSD, account.QuotaDailyWindowStart = incrementWindowUsage(account.QuotaDailyUsedUSD, account.QuotaDailyWindowStart, chargedUSD, nowUnix, 24*time.Hour)
 		account.QuotaWeeklyUsedUSD, account.QuotaWeeklyWindowStart = incrementWindowUsage(account.QuotaWeeklyUsedUSD, account.QuotaWeeklyWindowStart, chargedUSD, nowUnix, 7*24*time.Hour)
 	}
-	account.LastUsedAt = nowUnix
+	account.LastUsedAt = max(account.LastUsedAt, nowUnix)
 	account.UpdatedAt = now()
 }
 
 func incrementWindowUsage(used float64, windowStart int64, delta float64, nowUnix int64, window time.Duration) (float64, int64) {
+	if windowStart > nowUnix {
+		return used, windowStart
+	}
 	used, windowStart = biz.RollAccountQuotaWindow(used, windowStart, nowUnix, window)
 	return used + delta, windowStart
 }
 
 func incrementFixedWindowUsage(account *biz.SubscriptionAccount, used float64, windowStart int64, delta float64, now time.Time, scope string) (float64, int64) {
-	used, windowStart = account.RollFixedQuotaWindow(used, windowStart, now, scope)
+	start := account.FixedQuotaWindowStart(now, scope)
+	if windowStart > now.Unix() {
+		return used, windowStart
+	}
+	if windowStart < start || windowStart == 0 {
+		return delta, start
+	}
 	return used + delta, windowStart
 }
 
@@ -2626,28 +2641,29 @@ func resetSubscriptionAccountQuota(account *biz.SubscriptionAccount, scope strin
 	if account == nil {
 		return
 	}
+	resetAt := now()
 	switch scope {
 	case "total":
 		account.QuotaUsedUSD = 0
 	case "5h":
 		account.Quota5hUsedUSD = 0
-		account.Quota5hWindowStart = 0
+		account.Quota5hWindowStart = resetAt
 	case "daily":
 		account.QuotaDailyUsedUSD = 0
-		account.QuotaDailyWindowStart = 0
+		account.QuotaDailyWindowStart = resetAt
 	case "weekly":
 		account.QuotaWeeklyUsedUSD = 0
-		account.QuotaWeeklyWindowStart = 0
+		account.QuotaWeeklyWindowStart = resetAt
 	case "all":
 		account.QuotaUsedUSD = 0
 		account.Quota5hUsedUSD = 0
-		account.Quota5hWindowStart = 0
+		account.Quota5hWindowStart = resetAt
 		account.QuotaDailyUsedUSD = 0
-		account.QuotaDailyWindowStart = 0
+		account.QuotaDailyWindowStart = resetAt
 		account.QuotaWeeklyUsedUSD = 0
-		account.QuotaWeeklyWindowStart = 0
+		account.QuotaWeeklyWindowStart = resetAt
 	}
-	account.UpdatedAt = now()
+	account.UpdatedAt = resetAt
 }
 
 func resetSubscriptionAccountQuotaToWindow(account *biz.SubscriptionAccount, scope string, windowStart int64) {

@@ -686,13 +686,13 @@ func TestSubscriptionAccountQuotaUsage_RecordAndReset(t *testing.T) {
 	assert.InDelta(t, 1.5, stored.QuotaUsedUSD, 0.000001)
 	assert.InDelta(t, 0.5, stored.Quota5hUsedUSD, 0.000001)
 	assert.Zero(t, stored.QuotaDailyUsedUSD)
-	assert.Zero(t, stored.QuotaDailyWindowStart)
+	assert.Positive(t, stored.QuotaDailyWindowStart)
 
 	require.NoError(t, repo.ResetSubscriptionAccountQuota(ctx, account.ID, "5h"))
 	stored, err = repo.FindSubscriptionAccountByID(ctx, account.ID)
 	require.NoError(t, err)
 	assert.Zero(t, stored.Quota5hUsedUSD)
-	assert.Zero(t, stored.Quota5hWindowStart)
+	assert.Positive(t, stored.Quota5hWindowStart)
 }
 
 func TestSubscriptionAccountQuotaUsage_FixedResetStrategyUsesTimezoneBoundaries(t *testing.T) {

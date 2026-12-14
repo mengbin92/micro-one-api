@@ -240,6 +240,8 @@ message ReserveQuotaResponse {
  int32 service_tier_contract_version = 22;
  // Set only for ordinary reserved attempts with renewable holds.
  int64 lease_expires_at_unix = 23;
+ // Billing persists final Key and Redis session quota writebacks.
+ bool durable_quota_writebacks = 24;
 }
 
 message CommitQuotaRequest {
@@ -306,6 +308,13 @@ message CommitQuotaRequest {
   // Measured half-characters for a streaming TTS reservation. Billing bounds
   // them against the reserved maximum and prices them from the frozen rate.
   int64 actual_audio_units = 32;
+  // Bind quota writebacks to the settled reservation and its original owner.
+  int64 quota_token_id = 33;
+  string session_group = 34;
+  string session_hash = 35;
+  int64 session_window_seconds = 36;
+  // A live session ceiling needs the final amount before the next admission.
+  bool require_final_amount = 37;
 }
 
 // ========== Usage 语义契约（token-usage-billing-semantics-remediation §4.1/§6.2） ==========
@@ -378,6 +387,7 @@ message CommitQuotaResponse {
   // not use the returned amounts for final accounting when this flag is set.
   bool async_enqueued = 7;
   SettlementReceipt settlement_receipt = 8;
+  bool durable_quota_writebacks = 9;
 }
 
 // A durable receipt is not a financial completion acknowledgment. Released
