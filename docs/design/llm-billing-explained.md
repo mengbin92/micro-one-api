@@ -302,3 +302,6 @@ Billing 在最终账本事务中登记 Key 用量和适用的会话窗口成本�
 重新认领。Identity 消费去重和 Redis 脚本保证重复投递只累计一次。
 HTTP、gRPC 和原生执行都使用最终账本事务。上新 Billing 前先应用三库
 对应的 `155_create_billing_quota_writebacks.sql`。
+
+HTTP、Responses WebSocket 和 gRPC Relay 共用普通预扣续租逻辑。
+续租随请求或当前 WebSocket 轮次结束而停止。

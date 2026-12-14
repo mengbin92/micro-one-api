@@ -377,7 +377,12 @@ test('recharge page can be opened and creates alipay order', async ({ page }) =>
       },
     });
   });
-  await page.route('**/api/user/pay', async (route) => {
+  await page.route(/\/api\/user\/pay(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === 'GET') {
+      const moneyCents = Math.round(Number(new URL(route.request().url()).searchParams.get('amount')) * 100);
+      await route.fulfill({ json: { success: true, data: { money_cents: moneyCents, wallet_amount: moneyCents * 1000, multiplier: 10, version: `quote-${moneyCents}` } } });
+      return;
+    }
     paymentRequests.push(route.request().postDataJSON());
     await route.fulfill({
       json: {
@@ -407,7 +412,7 @@ test('recharge page can be opened and creates alipay order', async ({ page }) =>
   const paymentPage = await pagePromise;
 
   await expect.poll(() => paymentRequests.length).toBe(1);
-  expect(paymentRequests[0]).toMatchObject({ amount: 50, payment_method: 'alipay' });
+  expect(paymentRequests[0]).toMatchObject({ amount: '50', payment_method: 'alipay', quote_version: 'quote-5000' });
   expect(paymentPage.url()).toBe('about:blank');
   await expect(page.getByText(/测试订单已创建/)).toBeVisible();
   await paymentPage.close();

@@ -7,6 +7,7 @@ import (
 	"micro-one-api/domain/requesttrace"
 	"micro-one-api/domain/routing"
 	subscriptionbiz "micro-one-api/domain/subscription/biz"
+	"micro-one-api/platform/billingclient"
 	"micro-one-api/platform/grpc/xgrpc"
 	applogger "micro-one-api/platform/logging"
 	"micro-one-api/platform/metrics"
@@ -158,6 +159,12 @@ func (s *RelayGrpcService) ChatCompletion(ctx context.Context, req *relayv1.Chat
 		if c := plan.Auth.RoutingContext; c != nil && (reservation.RequestSnapshotVersion != 2 || reservation.RoutingContextHash != c.Digest() || len(reservation.RequestSnapshotHash) != 64) {
 			_, _ = s.billingClient.ReleaseQuota(ctx, &billingv1.ReleaseQuotaRequest{ReservationId: reservation.ReservationId, Reason: "routing snapshot mismatch"})
 			return fmt.Errorf("billing routing snapshot mismatch")
+		}
+
+		if reservation.GetLeaseExpiresAtUnix() != 0 {
+			leaseCtx, stopLease := context.WithCancel(ctx)
+			defer stopLease()
+			go billingclient.KeepReservationActive(leaseCtx, s.billingClient, reserveRequest.GetUserId(), reservation)
 		}
 
 		var durable *grpcDurableAttempt

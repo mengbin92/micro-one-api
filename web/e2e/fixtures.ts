@@ -96,7 +96,12 @@ export async function mockApi(page: Page, { admin = false } = {}) {
     });
   });
 
-  await page.route('**/api/user/pay', async (route) => {
+  await page.route(/\/api\/user\/pay(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === 'GET') {
+      const moneyCents = Math.round(Number(new URL(route.request().url()).searchParams.get('amount')) * 100);
+      await route.fulfill({ json: { success: true, data: { money_cents: moneyCents, wallet_amount: moneyCents * 1000, multiplier: 10, version: `quote-${moneyCents}` } } });
+      return;
+    }
     await route.fulfill({
       json: {
         success: true,

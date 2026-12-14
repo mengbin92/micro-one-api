@@ -22,6 +22,7 @@ import (
 	"micro-one-api/domain/routing"
 	subscriptionbiz "micro-one-api/domain/subscription/biz"
 	relaybiz "micro-one-api/internal/biz"
+	"micro-one-api/platform/billingclient"
 	applogger "micro-one-api/platform/logging"
 	"micro-one-api/platform/metrics"
 	"micro-one-api/platform/routingdto"
@@ -295,7 +296,7 @@ func (s *HTTPServer) keepReservationActive(ctx context.Context, userID string, r
 	if parent, ok := ctx.Value(reservationLeaseParent{}).(context.Context); ok {
 		ctx = parent
 	}
-	leaseCtx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	leaseCtx, cancel := context.WithCancel(ctx)
 	if _, exists := s.reservationLeases.LoadOrStore(r.GetReservationId(), context.CancelFunc(cancel)); exists {
 		cancel()
 		return
@@ -303,31 +304,7 @@ func (s *HTTPServer) keepReservationActive(ctx context.Context, userID string, r
 	go func() {
 		defer cancel()
 		defer s.reservationLeases.Delete(r.GetReservationId())
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		expires := time.Unix(r.GetLeaseExpiresAtUnix(), 0)
-		for {
-			select {
-			case <-leaseCtx.Done():
-				return
-			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(leaseCtx, 5*time.Second)
-				lease, err := s.billingClient.RenewQuotaReservation(ctx, &billingv1.RenewQuotaReservationRequest{
-					ReservationId: r.GetReservationId(), UserId: userID, RequestId: r.GetRequestId(),
-				})
-				cancel()
-				if err != nil {
-					if leaseCtx.Err() == nil {
-						applogger.Log.Warn("unable to renew quota hold", zap.String("reservation_id", r.GetReservationId()), zap.Error(err))
-					}
-					if kratoserrors.Reason(err) == billingv1.RoutingBillingErrorReason_SETTLEMENT_RESERVATION_CLOSED.String() || !time.Now().Before(expires) {
-						return
-					}
-					continue
-				}
-				expires = time.Unix(lease.GetLeaseExpiresAtUnix(), 0)
-			}
-		}
+		billingclient.KeepReservationActive(leaseCtx, s.billingClient, userID, r)
 	}()
 }
 
