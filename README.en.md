@@ -4,14 +4,15 @@
 
 ![Micro-One-API logo](./docs/assets/micro-one-api-logo-wordmark.svg)
 
-`micro-one-api` is a self-hosted AI API gateway and management system built with
-Go Kratos. It brings multiple upstream providers, access tokens, wallets,
-subscriptions, billing and an operations console into one platform, with
-separate services for each responsibility.
+`micro-one-api` gives teams one self-hosted AI API gateway for multiple model
+providers and one console to manage routing, access, usage, and billing.
 
-The project draws on [one-api](https://github.com/songquanpeng/one-api) for
-multi-channel API distribution and [sub2api](https://github.com/Wei-Shaw/sub2api)
-for subscription windows, account pools, rate limits and usage management.
+- **OpenAI-compatible API** for Chat Completions, Responses, and Embeddings with existing SDKs.
+- **Multi-channel model routing** with channel priorities, load balancing, and model mappings.
+- **User and API key management** with user roles and model-level permissions.
+- **Wallet and subscription billing** with balance reservations, usage settlement, and renewals.
+- **Usage and cost dashboards** showing usage, costs, and gross profit by user, model, and channel.
+
 You provide your own authorized upstream accounts and API keys.
 
 > **Latest release** · v0.49.3 patches three React Router vulnerabilities and a Windows command injection issue in an ESLint dependency. [Release notes](./docs/releases/release-v0.49.3.md) · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.49.3)
@@ -67,6 +68,12 @@ SQLite Lite supports single-host, low-concurrency use. It still runs nine
 application services and Redis. A single-binary deployment is not provided.
 
 ## Architecture
+
+The project uses [Go Kratos](https://github.com/go-kratos/kratos) to separate request
+relay, authentication, channel routing, and billing settlement into independent
+services. It draws on [one-api](https://github.com/songquanpeng/one-api) for
+multi-channel OpenAI API distribution and [sub2api](https://github.com/Wei-Shaw/sub2api)
+for subscription quota windows, account pools, rate limits, and usage management.
 
 ```mermaid
 flowchart LR
@@ -240,5 +247,4 @@ HTTPS and access controls for public deployments, and use providers according to
 their terms and your authorization. The project supplies no model accounts,
 subscriptions or API keys. See the full [disclaimer](./DISCLAIMER.md) (Chinese).
 
-Licensed under the [MIT License](./LICENSE). Built on
-[Go Kratos](https://github.com/go-kratos/kratos).
+Licensed under the [MIT License](./LICENSE).

@@ -4,9 +4,15 @@
 
 ![Micro-One-API logo](./docs/assets/micro-one-api-logo-wordmark.svg)
 
-`micro-one-api` 是一个基于 Go Kratos 的多服务 AI API 网关与管理系统。项目参考了 [one-api](https://github.com/songquanpeng/one-api) 的多渠道 OpenAI API 分发思路，也参考了 [sub2api](https://github.com/Wei-Shaw/sub2api) 对订阅额度窗口、账号池、限流和用量管理的设计方向，并将核心能力拆分为更清晰的微服务边界。
+`micro-one-api` 让团队通过一个自托管的 AI API 网关接入多家上游供应商，并在同一个后台管理模型路由、访问权限、用量和账单。
 
-本项目面向需要统一管理多个上游模型供应商、钱包余额、访问令牌、账务和运营后台的场景。它不是上游服务的替代品，也不提供任何第三方模型账号、订阅或 API Key。
+- **OpenAI 兼容 API**，用现有 SDK 调用 Chat Completions、Responses 和 Embeddings。
+- **多渠道模型路由**，按优先级和负载均衡分发请求，统一管理模型映射。
+- **用户与访问控制**，管理用户角色和 API Key，控制可调用的模型。
+- **钱包与订阅计费**，支持余额预扣、用量结算和订阅续费。
+- **用量与成本看板**，按用户、模型和渠道查看用量、成本和毛利。
+
+接入时请使用你有权使用的上游账号和 API Key。
 
 > 📣 **最新发布**：[v0.50.1 发布公告](./docs/releases/release-v0.50.1.md)（PATCH 修复结算重放、租约失效、订阅分摊与充值重试） · [GitHub Release](https://github.com/mengbin92/micro-one-api/releases/tag/v0.50.1)
 
@@ -59,6 +65,8 @@
 
 ## 架构
 
+项目基于 [Go Kratos](https://github.com/go-kratos/kratos)，将请求转发、鉴权、渠道调度和账务结算拆分为独立服务。多渠道 OpenAI API 分发参考了 [one-api](https://github.com/songquanpeng/one-api)，订阅额度窗口、账号池、限流和用量管理参考了 [sub2api](https://github.com/Wei-Shaw/sub2api)。
+
 ```mermaid
 flowchart LR
     Client[SDK / 应用] --> Relay[relay-gateway]
@@ -76,8 +84,6 @@ flowchart LR
 ```
 
 请求路径以 `relay-gateway` 为入口，鉴权、渠道选择和账务结算分别由对应服务负责；管理前端通过 `admin-api` 聚合管理接口，监控与通知 worker 处理异步运营任务。
-
-当前仓库按 Kratos 服务边界组织：
 
 | 服务 | 职责 |
 |------|------|
