@@ -659,6 +659,10 @@ docker compose --env-file .env run --rm migrate -status
 docker compose --env-file .env run --rm migrate
 ```
 
+**从 v0.50.0 升级时的 Billing 检查**　先备份有效 Billing 库，再按顺序应用 `156_align_subscription_usage_precision` 和 `157_add_quota_writeback_review`。在 MySQL 中，156 登记已具备的精度。PostgreSQL 会扩大订阅日、周、月累计字段，需预留表锁窗口。确认回写表的 `review_reason` 为非空、默认空字符串后再更新应用。
+
+按表授权的部署还需核对 **Billing 运行账号** 对 `billing_quota_writebacks` 的 `SELECT`、`INSERT`、`UPDATE`、`DELETE`。分别用于读取任务、在账本事务中登记回写、认领或标为待核对，以及成功后确认。迁移账号建表成功不能证明这些权限已生效。禁止用库级全权或转授权代替。补权可能触发已受理任务自动结算，应先记录待处理集合并确认处理范围。上线后同时检查结算任务、预扣、回写和 Identity 回执，见[生产验收记录](./runbooks/v0.50.1-production-2026-12-14.md)。
+
 ### 8.1 从 v0.7.1 或更早的 Compose 数据卷升级
 
 旧版 Compose 把整个 `migrations/` 目录挂载到 MySQL 的 `/docker-entrypoint-initdb.d`。该机制只在空数据目录首次启动时执行，而且 SQL 中途失败后重启 MySQL 会跳过剩余文件，因此 v0.7.2 不再使用它。

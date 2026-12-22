@@ -102,6 +102,7 @@ cert/
 .codex
 # Local build/save outputs
 dist/
+.ai/
 
 # Local reports from real database routing audits (never commit live records)
 /artifacts/group-audit/
