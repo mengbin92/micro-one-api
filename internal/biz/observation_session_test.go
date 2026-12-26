@@ -290,16 +290,85 @@ func TestObservationCaptureKeepsCompleteStreamWithInvalidUsage(t *testing.T) {
 	}
 }
 
+func TestObservationChatZeroCacheWrite(t *testing.T) {
+	t.Setenv("RELAY_USAGE_OBSERVATION_V1", "true")
+	const first = `{"completion_tokens":13,"completion_tokens_details":{"accepted_prediction_tokens":0,"audio_tokens":0,"reasoning_tokens":0,"rejected_prediction_tokens":0},"prompt_tokens":7,"prompt_tokens_details":{"audio_tokens":0,"cache_write_tokens":0,"cached_tokens":0},"total_tokens":20}`
+	const second = `{"completion_tokens":1672,"completion_tokens_details":{"accepted_prediction_tokens":0,"audio_tokens":0,"reasoning_tokens":100,"rejected_prediction_tokens":0},"prompt_tokens":11,"prompt_tokens_details":{"audio_tokens":0,"cache_write_tokens":0,"cached_tokens":0},"total_tokens":1683}`
+	const field = `"cache_write_tokens":0`
+	nonzero := strings.Replace(first, field, `"cache_write_tokens":1`, 1)
+	for _, tc := range []struct {
+		name, usage, earlierUsage string
+		buckets                   *[5]int64
+	}{
+		{name: "first production alert", usage: first, buckets: &[5]int64{7, 0, 0, 0, 13}},
+		{name: "second production alert", usage: second, buckets: &[5]int64{11, 0, 0, 0, 1672}},
+		{name: "nonzero", usage: nonzero},
+		{name: "nonzero in earlier frame", usage: first, earlierUsage: nonzero},
+		{name: "wrong type", usage: strings.Replace(first, field, `"cache_write_tokens":"0"`, 1)},
+		{name: "unknown dimension", usage: strings.Replace(first, field, field+`,"new_meter":0`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chunk := func(usage string) string {
+				return "data: {\"object\":\"chat.completion.chunk\",\"usage\":" + usage + "}\n\n"
+			}
+			body := chunk(tc.usage) + "data: [DONE]\n\n"
+			if tc.earlierUsage != "" {
+				body = chunk(tc.earlierUsage) + body
+			}
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, body)
+			}))
+			defer upstream.Close()
+			repo := &fakeObservationRepo{}
+			ctx := WithObservationDelivery(context.Background(), NewObservationDelivery(repo, nil))
+			ctx = WithUsageObservation(ctx, &Channel{ID: 14}, "req-cache-write", "gpt-6.3-astra")
+			var durable evidence.Record
+			ctx = evidence.WithDurableRecorder(ctx, nil, func(record evidence.Record) error {
+				durable = record
+				return nil
+			})
+			response, err := sendObservedRequest(t, ctx, upstream)
+			if err != nil || response != body {
+				t.Fatalf("response changed: %q, %v", response, err)
+			}
+			events := repo.recorded()
+			if len(events) == 0 {
+				t.Fatal("missing observation events")
+			}
+			terminal := events[len(events)-1]
+			if terminal.Category != "terminal" || terminal.Capture != evidence.CaptureComplete || terminal.Record == nil {
+				t.Fatalf("missing complete terminal: %+v", terminal)
+			}
+			got := terminal.Record.Observation
+			original := durable.Observation
+			if original.Status != "unsupported" || original.Buckets != nil || string(got.Usage) != string(original.Usage) || got.UsageDigest != original.UsageDigest {
+				t.Fatalf("durable verdict or raw evidence changed: original=%+v, observation=%+v", original, got)
+			}
+			if tc.buckets != nil {
+				if got.Status != "verified" || got.Reason != "" || got.Buckets == nil || *got.Buckets != *tc.buckets || got.ContractRevision == original.ContractRevision {
+					t.Fatalf("observation = %s/%s (%v buckets), want verified with %v", got.Status, got.Reason, got.Buckets, tc.buckets)
+				}
+			} else if got.Status != "unsupported" || got.Reason != "unknown_usage_field" || got.Buckets != nil {
+				t.Fatalf("observation = %s/%s (%v buckets), want unsupported", got.Status, got.Reason, got.Buckets)
+			}
+		})
+	}
+}
+
 func TestObservationChannelOneChatUsageAliases(t *testing.T) {
 	t.Setenv("RELAY_USAGE_OBSERVATION_V1", "true")
 	const aliases = `{"usage":{"prompt_tokens":10,"input_tokens":10,"completion_tokens":3,"output_tokens":3,"total_tokens":13,"prompt_tokens_details":{"cached_tokens":4},"input_tokens_details":{"cached_tokens":4},"completion_tokens_details":{"reasoning_tokens":2},"output_tokens_details":{"reasoning_tokens":2}}}`
 	const partition = `,"prompt_cache_hit_tokens":4,"prompt_cache_miss_tokens":6`
+	const qwenSSE = `{"usage":{"completion_tokens":29,"completion_tokens_details":{"reasoning_tokens":25,"text_tokens":3},"input_tokens":64,"input_tokens_details":{"cached_tokens":0,"text_tokens":64},"output_tokens":29,"output_tokens_details":{"reasoning_tokens":25,"text_tokens":3},"prompt_tokens":64,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":64},"total_tokens":93}}`
+	const qwenJSON = `{"usage":{"completion_tokens":24,"completion_tokens_details":{"reasoning_tokens":21,"text_tokens":2},"input_tokens":64,"input_tokens_details":{"cached_tokens":0,"text_tokens":64},"output_tokens":24,"output_tokens_details":{"reasoning_tokens":21,"text_tokens":2},"prompt_tokens":64,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":64},"total_tokens":88}}`
 	cacheWrite := strings.ReplaceAll(aliases, `"cached_tokens":4`, `"cached_tokens":4,"cache_write_tokens":5`)
 	conflict := strings.Replace(aliases, `"input_tokens":10`, `"input_tokens":11`, 1)
 	for _, tc := range []struct {
 		name, body, status string
 		channel            Channel
 		stream             bool
+		probeBuckets       *[5]int64
 	}{
 		{name: "matching aliases", body: aliases, channel: Channel{ID: 1}, status: "verified"},
 		{name: "cache partition", body: strings.Replace(aliases, `"total_tokens":13`, `"total_tokens":13`+partition, 1), channel: Channel{ID: 1}, status: "verified"},
@@ -311,6 +380,13 @@ func TestObservationChannelOneChatUsageAliases(t *testing.T) {
 		{name: "conflicting cache partition", body: strings.Replace(aliases, `"total_tokens":13`, `"total_tokens":13,"prompt_cache_hit_tokens":4,"prompt_cache_miss_tokens":7`, 1), channel: Channel{ID: 1}, status: "unsupported"},
 		{name: "conflicting cache write", body: strings.Replace(cacheWrite, `"cache_write_tokens":5`, `"cache_write_tokens":6`, 1), channel: Channel{ID: 1}, status: "unsupported"},
 		{name: "unknown dimension", body: strings.Replace(aliases, `"output_tokens":3`, `"output_tokens":3,"new_meter":2`, 1), channel: Channel{ID: 1}, status: "unsupported"},
+		{name: "production SSE canary", body: qwenSSE, channel: Channel{ID: 1}, stream: true, status: "verified", probeBuckets: &[5]int64{64, 0, 0, 0, 29}},
+		{name: "production JSON canary", body: qwenJSON, channel: Channel{ID: 1}, status: "verified", probeBuckets: &[5]int64{64, 0, 0, 0, 24}},
+		{name: "conflicting text aliases", body: strings.Replace(qwenSSE, `"text_tokens":3`, `"text_tokens":4`, 1), channel: Channel{ID: 1}, stream: true, status: "unsupported"},
+		{name: "text aliases exceed output with reasoning", body: strings.ReplaceAll(qwenSSE, `"text_tokens":3`, `"text_tokens":5`), channel: Channel{ID: 1}, status: "unsupported"},
+		{name: "text aliases exceed input", body: strings.ReplaceAll(qwenSSE, `"text_tokens":64`, `"text_tokens":65`), channel: Channel{ID: 1}, status: "unsupported"},
+		{name: "missing text alias", body: strings.Replace(qwenSSE, `,"text_tokens":3`, "", 1), channel: Channel{ID: 1}, status: "unsupported"},
+		{name: "text aliases on other channel", body: qwenJSON, channel: Channel{ID: 14}, status: "unsupported"},
 		{name: "other channel", body: aliases, channel: Channel{ID: 2}, status: "unsupported"},
 		{name: "subscription with same id", body: aliases, channel: Channel{ID: 1, SubscriptionAccountID: 1}, status: "unsupported"},
 	} {
@@ -326,7 +402,11 @@ func TestObservationChannelOneChatUsageAliases(t *testing.T) {
 			defer upstream.Close()
 			repo := &fakeObservationRepo{}
 			ctx := WithObservationDelivery(context.Background(), NewObservationDelivery(repo, nil))
-			ctx = WithUsageObservation(ctx, &tc.channel, "req-aliases", "exact-model")
+			if tc.probeBuckets != nil {
+				ctx = WithProbeUsageObservation(ctx, "req-aliases", evidence.PurposeCanary, UpstreamSourceChannel, tc.channel.ID, "qwen3.8-flash")
+			} else {
+				ctx = WithUsageObservation(ctx, &tc.channel, "req-aliases", "exact-model")
+			}
 			var durable evidence.Record
 			ctx = evidence.WithDurableRecorder(ctx, nil, func(record evidence.Record) error {
 				durable = record
@@ -352,7 +432,11 @@ func TestObservationChannelOneChatUsageAliases(t *testing.T) {
 			if original.Status != "unsupported" || original.Buckets != nil || string(got.Usage) != string(original.Usage) || got.UsageDigest != original.UsageDigest {
 				t.Fatalf("durable verdict or raw evidence changed: original=%+v, observation=%+v", original, got)
 			}
-			if tc.status == "verified" && (got.Buckets == nil || *got.Buckets != [5]int64{6, 4, 0, 0, 3} || got.ContractRevision == original.ContractRevision) {
+			wantBuckets := [5]int64{6, 4, 0, 0, 3}
+			if tc.probeBuckets != nil {
+				wantBuckets = *tc.probeBuckets
+			}
+			if tc.status == "verified" && (got.Buckets == nil || *got.Buckets != wantBuckets || got.ContractRevision == original.ContractRevision) {
 				t.Fatalf("expected scoped compatibility revision and native buckets, got %+v", got)
 			}
 		})

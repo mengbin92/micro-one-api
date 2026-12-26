@@ -49,11 +49,28 @@ type Observation struct {
 // Parse only follows native protocol locations, never recursively searches
 // model-generated content for an object that happens to look like usage.
 func Parse(body []byte, protocol string) Observation {
-	return parse(body, protocol, false)
+	return parse(body, protocol, "")
+}
+
+type chatUsageProfile string
+
+const (
+	chatZeroCacheWriteProfile chatUsageProfile = "+chat-zero-cache-write.1"
+	channelOneChatProfile     chatUsageProfile = "+channel1-chat.2"
+)
+
+// ChatZeroCacheWriteObservation accepts the observed zero-only extension for
+// complete channel responses recorded by the observation pipeline.
+func (r Record) ChatZeroCacheWriteObservation() Observation {
+	return r.chatObservation(chatZeroCacheWriteProfile)
 }
 
 // ChannelOneChatObservation checks duplicate usage fields for observation only.
 func (r Record) ChannelOneChatObservation() Observation {
+	return r.chatObservation(channelOneChatProfile)
+}
+
+func (r Record) chatObservation(profile chatUsageProfile) Observation {
 	o := r.Observation
 	if o.Protocol != "openai_chat" || o.Status != "unsupported" || o.Reason != "unknown_usage_field" || r.DroppedEvents > 0 {
 		return o
@@ -63,29 +80,29 @@ func (r Record) ChannelOneChatObservation() Observation {
 		if frame.Status != "unsupported" {
 			continue
 		}
-		checked := checkChannelOneChatUsage(frame)
+		checked := checkChatUsage(frame, profile)
 		if checked.Status != "verified" && checked.Status != "missing" {
 			return o
 		}
 	}
-	checked := checkChannelOneChatUsage(o)
+	checked := checkChatUsage(o, profile)
 	if checked.Status == "verified" {
 		o.Status, o.Reason, o.Buckets, o.Semantics = checked.Status, checked.Reason, checked.Buckets, checked.Semantics
-		o.ParserRevision = ParserRevision + "+channel1-chat.1"
-		o.ContractRevision = ContractRevision + "+channel1-chat.1"
+		o.ParserRevision = ParserRevision + string(profile)
+		o.ContractRevision = ContractRevision + string(profile)
 	}
 	return o
 }
 
-func checkChannelOneChatUsage(o Observation) Observation {
+func checkChatUsage(o Observation, profile chatUsageProfile) Observation {
 	body, err := jsonx.Marshal(map[string]jsonx.RawMessage{"usage": o.Usage})
 	if err != nil {
 		return o
 	}
-	return parse(body, o.Protocol, true)
+	return parse(body, o.Protocol, profile)
 }
 
-func parse(body []byte, protocol string, channelOneChatAliases bool) Observation {
+func parse(body []byte, protocol string, chatProfile chatUsageProfile) Observation {
 	o := Observation{Protocol: protocol, ParserRevision: ParserRevision, ContractRevision: ContractRevision, Status: "missing", Reason: "usage_absent"}
 	if len(body) > MaxFrameBytes {
 		o.Status, o.Reason = "unobserved", "frame_limit"
@@ -269,7 +286,12 @@ func parse(body []byte, protocol string, channelOneChatAliases bool) Observation
 			invalid = "cached_exceeds_reported_prompt"
 		}
 	}
-	if channelOneChatAliases && protocol == "openai_chat" {
+	const cacheWritePath = "/prompt_tokens_details/cache_write_tokens"
+	zeroCacheWrite := protocol == "openai_chat" && chatProfile != "" && flat[cacheWritePath] == jsonx.Number("0")
+	if zeroCacheWrite {
+		known[cacheWritePath] = true
+	}
+	if protocol == "openai_chat" && chatProfile == channelOneChatProfile {
 		for _, path := range []string{"/input_tokens_details", "/output_tokens_details"} {
 			known[path] = true
 			if value, present := flat[path]; present {
@@ -291,10 +313,28 @@ func parse(body []byte, protocol string, channelOneChatAliases bool) Observation
 		}
 		// Keep the reported cache writes in Usage. The aliases prove equality,
 		// but do not specify a cache lifetime for either canonical creation bucket.
-		writes, hasWrites := read("/prompt_tokens_details/cache_write_tokens")
+		writes, hasWrites := read(cacheWritePath)
 		aliasWrites, hasAliasWrites := read("/input_tokens_details/cache_write_tokens")
-		if hasWrites != hasAliasWrites || writes != aliasWrites {
+		if (!zeroCacheWrite || hasAliasWrites) && (hasWrites != hasAliasWrites || writes != aliasWrites) {
 			invalid = "cache_write_alias_conflict"
+		}
+		if invalid == "" {
+			reasoning, _ := read("/completion_tokens_details/reasoning_tokens")
+			// These duplicate text counts describe subsets of the native totals.
+			for _, detail := range []struct {
+				path, alias string
+				available   int64
+				hasTotal    bool
+			}{
+				{"/prompt_tokens_details/text_tokens", "/input_tokens_details/text_tokens", b[0], hasInput},
+				{"/completion_tokens_details/text_tokens", "/output_tokens_details/text_tokens", b[4] - reasoning, hasOutput},
+			} {
+				text, hasText := read(detail.path)
+				alias, hasAlias := read(detail.alias)
+				if hasText != hasAlias || hasText && (!detail.hasTotal || text != alias || text > detail.available) {
+					invalid = "text_tokens_alias_conflict"
+				}
+			}
 		}
 		hit, hasHit := read("/prompt_cache_hit_tokens")
 		miss, hasMiss := read("/prompt_cache_miss_tokens")

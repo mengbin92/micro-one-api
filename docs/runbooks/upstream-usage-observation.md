@@ -1,6 +1,6 @@
 # 上游 usage 观察留证：实现、配置与回滚
 
-更新为 2026-11-20（北京时间）。对应方案为 `.codex/upstream-usage-observation-completion-plan-2026-11-16.md`
+2026-11-20 初版，2026-12-26 补充 usage 异常排查（北京时间）。对应方案为 `.codex/upstream-usage-observation-completion-plan-2026-11-16.md`
 （本地规划文档，未纳入版本库）。
 
 **M1–M4 已交付。** v0.45.0 发布及生产接线已完成，SQLite、MySQL、PostgreSQL 专项通过。11 月 17 日已开启观察。M5 的原 48 小时窗口跨了三个 Relay 版本，11 月 20 日回查仍无可放行的完整窗口。 [v0.45.0 验证](../releases/release-v0.45.0.md#验证)
@@ -109,8 +109,10 @@ SQL（`user_id` 列），请求里的 `user_id` 只能收窄；无法表达的�
 规则约定：
 - 异常/缺口规则同时看事件时间戳与 `increase()`：首样本为 1 的序列也能立刻告警，重启后靠
   counter 分支补位；时间戳为 0 表示“从未发生”，不会误报。
-- 渠道 1 的完整 Chat 观测会校验两套 token 字段是否等值，以及缓存命中与未命中是否合计为输入量。
-  缓存写入计数保留在原始 usage，账务继续使用独立的原生解析结果。别名冲突继续计入异常。
+- 普通渠道的完整 Chat 观测兼容 `prompt_tokens_details.cache_write_tokens` 的整数零值。
+  渠道 1 还校验原生字段与别名等值、缓存命中与未命中合计为输入量，以及两套 `text_tokens` 明细等值。
+  输入文本计数受输入总量约束，输出文本与推理计数之和受输出总量约束。
+  原始 usage 和摘要随观测保留，账务继续使用独立的原生解析结果。未知字段和计数冲突仍产生异常。
 - 积压、失联、财务新鲜度全部按 `instance` 组合判定，`max()` 不再让健康实例掩盖坏实例。
 - `expected=1` 但 `enabled!=1` 才告警“意外关闭”；合法默认关闭（`expected=0`）不误报。
 - `transport_sends_total{expected="true",observed="false"}` 及对应事件时间戳是 sink 漏挂的独立证据，
@@ -231,3 +233,39 @@ docker run --rm --entrypoint /bin/promtool -v "$PWD/deploy/prometheus/alerts:/ru
   redirect 已逐跳拆分，但“TCP 重传不新增业务 send”的口径未在真实网络故障下核对。
 - Realtime 与监控探针的新增 producer 已通过本地回归，生产窗口、Log 收件及 ACK 待验。
 - 告警恢复已覆盖“事件持久化并 ACK 后、首次 scrape 前重启”的场景；不可写本地盘且立即崩溃的信号不在该保证内。
+
+## 9. 2026-12-26 告警复盘
+
+生产 Prometheus 近 15 天的 `ALERTS` 时间序列下，`UsageObservationAnomaly` 进入 firing 两次，
+`UsageObservationAnomalyRate` 没有进入 firing。两次告警均为 `openai_chat / channel / unsupported`。
+通知日志确认两次 firing 和两次 resolved 均已发送。
+
+| 请求终态（北京时间） | 告警起报 | 受控观察与消费日志 |
+| --- | --- | --- |
+| 12 月 26 日 09:40:32 | 09:46:00 | 渠道 14 的 `gpt-6.3-astra` SSE，`cache_write_tokens=0`，消费日志计费用量 20 tokens |
+| 12 月 26 日 10:10:59 | 10:16:30 | 同渠道、模型、协议及零值字段，原始 usage 的输入和输出共 1,683 tokens |
+
+近 7 天完整用户观测有 202 次 `verified` 和上述 2 次 `unsupported`。同窗口另有 35 次渠道 1
+`qwen3.8-flash` canary 报 `unknown_usage_field`（19 次 SSE、16 次 JSON）。两套 `text_tokens` 明细
+各自等值，canary 不触发用户告警。本地回归使用两次用户告警的完整 usage 样本和两种 canary 响应，
+覆盖零值、非零值、未知字段、别名缺失、别名矛盾及原始留证完整性。
+
+### 生产部署与验收
+
+12 月 26 日 10:48:16 切换 `relay-gateway`。镜像在本机交叉构建为 `linux/amd64`，
+生产镜像 ID 前缀为 `57148fbe6abb`，源码摘要前缀为 `9d307920e4a2`，旧镜像回滚标签为
+`rollback-20261226-103907`。本机容器和生产容器的健康检查均返回 200，匿名模型列表均返回 401。
+生产 Prometheus 抓取正常，usage 观察 ready 为 1。
+
+| 请求 ID | 结果 | 结算 |
+| --- | --- | --- |
+| `ops-astra-41d4e0ebe61bd87c` | 渠道 14 的上游供应商返回 HTTP 400，留证为 `upstream_rejected` | 预扣已释放，实际扣费 0，无消费日志或消费账本 |
+| `ops-astra-d5ff0f665ab18380` | 经授权重试，使用 `max_completion_tokens`。10:51:22 完成 SSE，收到 `[DONE]`，用量 11 输入、4 输出 | 1 条消费日志和 1 条消费账本，计费用量 15 tokens。预扣结算为 `committed`，订阅扣除 3 个账务单位，钱包扣款 0。Identity 去重回执 1 条，无待回写 |
+
+重试命中渠道 14，原始 usage 仍含 `cache_write_tokens=0`。新版留证为 `complete / verified`，
+解析与契约版本均带 `+chat-zero-cache-write.1`。
+
+生产观察窗口为 10:51:20 至 11:06:53（北京时间）。网关的 62 次抓取全部成功，最大间隔 15 秒。
+对应 `openai_chat / channel` 的完整用户观测 `verified` 增加 1，`unsupported` 计数和异常时间戳保持为 0。
+`UsageObservationAnomaly` 与 `UsageObservationAnomalyRate` 均无 `pending` 或 `firing` 记录，
+通知日志中没有同类通知。

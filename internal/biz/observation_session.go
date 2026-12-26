@@ -278,8 +278,12 @@ func (s *observationSession) Terminal(record evidence.Record) {
 	s.eventSeq++
 	canceled := s.downstreamCanceledLocked()
 	capture := evidence.ClassifyCapture(record, canceled)
-	if capture == evidence.CaptureComplete && s.base.SourceKind == UpstreamSourceChannel && s.base.SourceID == 1 {
-		record.Observation = record.ChannelOneChatObservation()
+	if capture == evidence.CaptureComplete && s.base.SourceKind == UpstreamSourceChannel {
+		if s.base.SourceID == 1 {
+			record.Observation = record.ChannelOneChatObservation()
+		} else {
+			record.Observation = record.ChatZeroCacheWriteObservation()
+		}
 	}
 	send := s.withProtocolLocked(record)
 	event := evidence.NewSendEvent(send, "terminal", s.eventSeq, &record, capture, record.Observation.Reason, time.Now())
